@@ -1,0 +1,25 @@
+# macOS
+.DS_Store
+
+# Xcode user and workspace state
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+*.moved-aside
+DerivedData/
+build/
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/
+
+# Local tools and temporary files
+.idea/
+*.swp
+*.tmp
+
+# Generated offline dictionary data (about 119 MB; recreate with the script)
+macOS/PersonalAssistant/Resources/dictionary.sqlite
+macOS/PersonalAssistant/Resources/dictionary-manifest.json

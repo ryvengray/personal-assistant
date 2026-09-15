@@ -1,0 +1,125 @@
+import SwiftUI
+
+struct LauncherView: View {
+    @EnvironmentObject private var assistant: AssistantStore
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 13) {
+                Image(systemName: "magnifyingglass").font(.system(size: 23, weight: .regular)).foregroundStyle(.secondary)
+                if let tool = assistant.activeTool {
+                    Label(tool.title, systemImage: tool.symbol)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 9).padding(.vertical, 6)
+                        .background(.primary.opacity(0.08), in: Capsule())
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                }
+                TextField(assistant.searchPlaceholder, text: searchText)
+                    .textFieldStyle(.plain).font(.system(size: 22, weight: .regular)).focused($focused)
+                    .tint(.primary)
+                    .accessibilityLabel("搜索应用或输入工具命令")
+                    .onSubmit { assistant.executeSelection() }
+                if let item = assistant.results[safe: assistant.selectedIndex] {
+                    HStack(spacing: 5) {
+                        Text(completionLabel(item)).lineLimit(1)
+                        Text("↵")
+                    }
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                    .frame(maxWidth: 180, alignment: .trailing)
+                    .allowsHitTesting(false)
+                }
+            }
+            .padding(.horizontal, 22).frame(height: 64)
+            .glassEffect(.regular, in: .capsule)
+            if assistant.translationQuery != nil {
+                TranslationView()
+                    .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                    .transition(.identity)
+            } else if assistant.isClipboardToolActive {
+                ClipboardView(clipboard: assistant.clipboard)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                    .transition(.identity)
+            } else if !assistant.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !assistant.results.isEmpty {
+                ScrollViewReader { proxy in
+                ScrollView {
+                LazyVStack(spacing: 4) {
+                ForEach(Array(assistant.results.enumerated()), id: \.element.id) { index, item in
+                Button { assistant.selectedIndex = index; assistant.execute(item) } label: {
+                HStack(spacing: 12) {
+                    if let icon = item.icon { Image(nsImage: icon).resizable().frame(width: 25, height: 25) }
+                    VStack(alignment: .leading, spacing: 2) { Text(item.title); Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    Spacer()
+                    if case .calculation(let result) = item {
+                        Label(assistant.copiedCalculation == result ? "已复制" : "复制",
+                              systemImage: assistant.copiedCalculation == result ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.primary.opacity(0.06), in: Capsule())
+                            .accessibilityLabel("复制计算结果")
+                    } else if index == assistant.selectedIndex { Text("↵").foregroundStyle(.tertiary) }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(index == assistant.selectedIndex ? Color.primary.opacity(0.09) : Color.clear, in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(RoundedRectangle(cornerRadius: 16))
+                }
+                .buttonStyle(.plain).id(item.id)
+                }
+                }
+                .padding(10)
+                }
+                .onChange(of: assistant.selectedIndex) {
+                    if let item = assistant.results[safe: assistant.selectedIndex] { proxy.scrollTo(item.id) }
+                }
+                }
+                .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                .transition(.identity)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color.clear)
+        .containerBackground(.clear, for: .window)
+        .preferredColorScheme(.dark)
+        .onAppear { focused = true }
+        .onChange(of: assistant.focusRequest) {
+            focused = true
+        }
+        .onChange(of: assistant.query) { assistant.selectedIndex = 0 }
+        .sheet(isPresented: Binding(get: { assistant.jsonToEdit != nil }, set: { if !$0 { assistant.jsonToEdit = nil } })) { JSONEditorView(text: assistant.jsonToEdit ?? "") }
+        .alert("Personal Assistant", isPresented: Binding(get: { assistant.error != nil }, set: { if !$0 { assistant.error = nil } })) { Button("好", role: .cancel) {} } message: { Text(assistant.error ?? "") }
+    }
+
+    private func completionLabel(_ item: AssistantItem) -> String {
+        switch item {
+        case .tool(let tool): return tool.command
+        case .application(let app): return app.name
+        case .calculation(let result): return result
+        }
+    }
+
+    /// Plugin commands are represented by the badge. The editable portion is
+    /// only the argument, so `clipboard ` becomes a clean Clipboard badge plus
+    /// an empty field rather than showing the command twice.
+    private var searchText: Binding<String> {
+        Binding(
+            get: {
+                guard assistant.activeTool != nil, let argument = assistant.activeToolArgument else {
+                    return assistant.query
+                }
+                return argument
+            },
+            set: { value in
+                if let tool = assistant.activeTool {
+                    assistant.query = tool.command + " " + value
+                } else {
+                    assistant.query = value
+                }
+            }
+        )
+    }
+}
+
+extension Collection { subscript(safe index: Index) -> Element? { indices.contains(index) ? self[index] : nil } }

@@ -1,0 +1,341 @@
+import AppKit
+import Carbon.HIToolbox
+import Combine
+import ServiceManagement
+import SwiftUI
+
+@MainActor
+final class AssistantStore: ObservableObject {
+    @Published var query = "" {
+        didSet {
+            selectedIndex = 0
+            scheduleTranslation()
+            LauncherPanelController.shared.updateLayout(for: query, hasResults: hasResultPanel)
+        }
+    }
+    @Published var focusRequest = UUID()
+    @Published var selectedIndex = 0
+    @Published var apps: [InstalledApp] = []
+    @Published var customTools: [AssistantTool] { didSet { saveTools() } }
+    @Published var translationLookup: DictionaryLookup?
+    @Published var translationLoading = false
+    @Published var translationError: String?
+    @Published var copiedTranslation: String?
+    private var translationTask: Task<Void, Never>?
+    private var translationCopyTask: Task<Void, Never>?
+    @Published var jsonToEdit: String?
+    @Published var error: String?
+    @Published var copiedCalculation: String?
+    private var copyFeedbackTask: Task<Void, Never>?
+    var clipboard: ClipboardMonitor
+    @AppStorage("launchAtLogin") var launchAtLogin = false { didSet { updateLaunchAtLogin() } }
+    @Published var launcherShortcut: ShortcutDefinition { didSet { saveShortcutSettings() } }
+    @Published var customShortcuts: [ShortcutDefinition] { didSet { saveShortcutSettings() } }
+    @Published private(set) var shortcutError: String?
+
+    private let launcher = AppLauncher()
+    private let translator: Translator
+    private let shortcut = GlobalShortcut()
+    private let toolKey = "customTools"
+    private let launcherShortcutKey = "launcherShortcut"
+    private let customShortcutsKey = "customShortcuts"
+    private var shortcutsEnabled = false
+
+    init(dictionaryURL: URL? = nil, registerShortcuts: Bool = true, clipboard: ClipboardMonitor? = nil) {
+        translator = Translator(databaseURL: dictionaryURL)
+        self.clipboard = clipboard ?? ClipboardMonitor()
+        customTools = (try? JSONDecoder().decode([AssistantTool].self, from: UserDefaults.standard.data(forKey: "customTools") ?? Data())) ?? []
+        launcherShortcut = (try? JSONDecoder().decode(ShortcutDefinition.self, from: UserDefaults.standard.data(forKey: launcherShortcutKey) ?? Data())) ?? .defaultLauncher
+        let migratedQuickCommand = UserDefaults.standard.string(forKey: "quickCommand") ?? "translate"
+        customShortcuts = (try? JSONDecoder().decode([ShortcutDefinition].self, from: UserDefaults.standard.data(forKey: customShortcutsKey) ?? Data()))
+            ?? [.init(keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(cmdKey | shiftKey), prefill: migratedQuickCommand)]
+        shortcutError = nil
+        apps = launcher.discoverApps()
+        shortcut.onPress = { [weak self] id in Task { @MainActor in self?.handleShortcut(id) } }
+        if registerShortcuts {
+            shortcutsEnabled = true
+            registerConfiguredShortcuts()
+        }
+    }
+
+    var allTools: [AssistantTool] { AssistantTool.defaults + customTools }
+
+    var activeTool: AssistantTool? {
+        let input = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return allTools.first { input == $0.command || input.hasPrefix($0.command + " ") }
+    }
+
+    var activeToolArgument: String? {
+        guard let command = activeTool?.command else { return nil }
+        return String(query.dropFirst(command.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var translationCommand: String? {
+        activeTool?.kind == .translate ? activeTool?.command : nil
+    }
+
+    var isClipboardToolActive: Bool { activeTool?.kind == .clipboard }
+
+    var clipboardSearchQuery: String? { isClipboardToolActive ? activeToolArgument : nil }
+
+    var filteredClipboardEntries: [ClipboardEntry] {
+        guard let query = clipboardSearchQuery?.trimmingCharacters(in: .whitespacesAndNewlines), !query.isEmpty else {
+            return clipboard.entries
+        }
+        return clipboard.entries.filter { $0.content.matches(query) }
+    }
+
+    var searchPlaceholder: String {
+        isClipboardToolActive ? "筛选剪贴板历史" : "搜索"
+    }
+
+    var translationQuery: String? {
+        translationCommand == nil ? nil : activeToolArgument
+    }
+
+    var hasResultPanel: Bool { translationQuery != nil || isClipboardToolActive || !results.isEmpty }
+
+    private func scheduleTranslation() {
+        translationTask?.cancel()
+        translationLookup = nil
+        translationError = nil
+        copiedTranslation = nil
+        guard let argument = translationQuery, !argument.isEmpty else {
+            translationLoading = false
+            return
+        }
+        guard argument.count <= 120 else {
+            translationLoading = false
+            translationError = "请输入 120 字以内的单词或短语。"
+            return
+        }
+        translationLoading = true
+        translationTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(120))
+                guard let self else { return }
+                let lookup = try await self.translator.lookup(argument)
+                guard !Task.isCancelled, self.translationQuery == argument else { return }
+                self.translationLookup = lookup
+                self.translationLoading = false
+            } catch {
+                guard !Task.isCancelled, let self, self.translationQuery == argument else { return }
+                self.translationLoading = false
+                self.translationError = error.localizedDescription
+            }
+        }
+    }
+
+    func copyTranslation(_ value: String) {
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.setString(value, forType: .string) else { error = "复制失败，请重试。"; return }
+        translationCopyTask?.cancel()
+        copiedTranslation = value
+        translationCopyTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            self?.copiedTranslation = nil
+        }
+    }
+
+    var results: [AssistantItem] {
+        if translationQuery != nil || isClipboardToolActive { return [] }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let calculation = Calculator.evaluate(text) { return [.calculation(calculation)] }
+        if text.isEmpty { return [] }
+        let lower = text.lowercased()
+        let tools = allTools.filter { $0.command.lowercased().hasPrefix(lower) || $0.title.localizedCaseInsensitiveContains(text) }.map(AssistantItem.tool)
+        let matches: [(app: InstalledApp, score: Int)] = apps.compactMap { app in
+            guard let score = app.matchScore(text) else { return nil }
+            return (app, score)
+        }
+        let ranked = matches.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score < rhs.score }
+            return lhs.app.name.localizedStandardCompare(rhs.app.name) == .orderedAscending
+        }
+        let appResults = ranked.prefix(12).map { AssistantItem.application($0.app) }
+        return tools + appResults
+    }
+
+    /// A normal global invocation restores the previous search. Only explicit
+    /// quick commands replace it with a new command prefix.
+    func showLauncher(prefill: String? = nil) {
+        LauncherPanelController.shared.prepareForPresentation()
+        if let prefill { query = prefill }
+        selectedIndex = 0
+        LauncherPanelController.shared.show(store: self)
+    }
+
+    func toggleLauncher() {
+        if LauncherPanelController.shared.isPresented {
+            LauncherPanelController.shared.hidePreservingState()
+        } else {
+            showLauncher()
+        }
+    }
+
+    func showSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+    }
+
+    func execute(_ item: AssistantItem? = nil) {
+        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let tool = allTools.first(where: { value == $0.command || value.hasPrefix($0.command + " ") }) {
+            execute(tool: tool, argument: String(value.dropFirst(tool.command.count)).trimmingCharacters(in: .whitespaces))
+            return
+        }
+        guard let item else { return }
+        switch item {
+        case .application(let app):
+            // Preserve the current search so the next global invocation restores it.
+            LauncherPanelController.shared.hidePreservingState()
+            NSWorkspace.shared.openApplication(at: app.url, configuration: .init())
+        case .tool(let tool): query = tool.command + " "; focusRequest = UUID()
+        case .calculation(let result): copyCalculation(result)
+        }
+    }
+
+    func copyCalculation(_ result: String) {
+        let value = result.hasPrefix("= ") ? String(result.dropFirst(2)) : result
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.setString(value, forType: .string) else {
+            error = "复制失败，请重试。"
+            return
+        }
+        copyFeedbackTask?.cancel()
+        copiedCalculation = result
+        copyFeedbackTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            self?.copiedCalculation = nil
+        }
+    }
+
+    func moveSelection(by offset: Int) {
+        let count: Int
+        if translationQuery != nil { count = translationLookup?.entries.count ?? 0 }
+        else if isClipboardToolActive { count = filteredClipboardEntries.count }
+        else { count = results.count }
+        guard count > 0 else { return }
+        selectedIndex = min(max(selectedIndex + offset, 0), count - 1)
+    }
+
+    func executeSelection() {
+        if isClipboardToolActive, let entry = filteredClipboardEntries[safe: selectedIndex] {
+            copyClipboard(entry)
+        } else if let lookup = translationLookup, lookup.entries[safe: selectedIndex] != nil {
+            confirmTranslationSuggestion(lookup)
+        } else {
+            execute(results[safe: selectedIndex])
+        }
+    }
+
+    func copyClipboard(_ entry: ClipboardEntry) {
+        clipboard.copy(entry)
+        LauncherPanelController.shared.hidePreservingState()
+    }
+
+    /// Exact results are already the requested lookup. Only suggestion chips
+    /// may replace the search text and start another query.
+    func confirmTranslationSuggestion(_ lookup: DictionaryLookup? = nil) {
+        guard let lookup = lookup ?? translationLookup, lookup.isSuggestion,
+              let entry = lookup.entries[safe: selectedIndex], let command = translationCommand else { return }
+        let completed = command + " " + entry.word
+        guard query != completed else { return }
+        query = completed
+        focusRequest = UUID()
+    }
+
+    func cancelCurrentStep() {
+        if let tool = activeTool, let argument = activeToolArgument, !argument.isEmpty {
+            query = tool.command + " "
+        } else if activeTool != nil {
+            query = ""
+        } else if !query.isEmpty {
+            query = ""
+            selectedIndex = 0
+        } else {
+            LauncherPanelController.shared.hide()
+        }
+    }
+
+    /// When a plugin badge owns the command prefix, a backspace on an empty
+    /// argument should still let the user leave that plugin naturally.
+    func removeEmptyToolPrefix() -> Bool {
+        guard activeTool != nil, activeToolArgument?.isEmpty != false else { return false }
+        query = ""
+        return true
+    }
+
+    func execute(tool: AssistantTool, argument: String) {
+        switch tool.kind {
+        case .translate:
+            query = tool.command + " " + argument
+        case .json:
+            jsonToEdit = argument
+        case .clipboard:
+            // Keep the command active so the history panel is presented even
+            // when the user confirms the bare `clipboard` command.
+            query = tool.command + " "
+        }
+    }
+
+    func addCustomTool(command: String, title: String, kind: AssistantTool.Kind) {
+        let trimmed = command.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !trimmed.isEmpty, !allTools.contains(where: { $0.command == trimmed }) else { return }
+        let symbol: String
+        switch kind {
+        case .translate: symbol = "character.bubble"
+        case .json: symbol = "curlybraces"
+        case .clipboard: symbol = "clipboard"
+        }
+        customTools.append(.init(id: UUID().uuidString, title: title.isEmpty ? trimmed : title, command: trimmed, hint: "\(trimmed) + 空格", symbol: symbol, kind: kind))
+    }
+
+    func addCustomShortcut() {
+        customShortcuts.append(.init())
+    }
+
+    func updateCustomShortcut(_ definition: ShortcutDefinition) {
+        guard let index = customShortcuts.firstIndex(where: { $0.id == definition.id }) else { return }
+        customShortcuts[index] = definition
+    }
+
+    func removeCustomShortcut(_ definition: ShortcutDefinition) {
+        customShortcuts.removeAll { $0.id == definition.id }
+    }
+
+    private func handleShortcut(_ id: UInt32) {
+        if id == 1 {
+            toggleLauncher()
+            return
+        }
+        let index = Int(id) - 2
+        guard let definition = customShortcuts[safe: index] else { return }
+        let text = definition.prefill.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        showLauncher(prefill: text + " ")
+    }
+
+    private func saveShortcutSettings() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(launcherShortcut), forKey: launcherShortcutKey)
+        UserDefaults.standard.set(try? JSONEncoder().encode(customShortcuts), forKey: customShortcutsKey)
+        registerConfiguredShortcuts()
+    }
+
+    private func registerConfiguredShortcuts() {
+        guard shortcutsEnabled, let launcherKeyCode = launcherShortcut.keyCode else { return }
+        var registrations = [GlobalShortcutRegistration(id: 1, keyCode: launcherKeyCode, modifiers: launcherShortcut.modifiers)]
+        for (index, definition) in customShortcuts.enumerated() where definition.isRegisterable {
+            guard let keyCode = definition.keyCode else { continue }
+            registrations.append(.init(id: UInt32(index + 2), keyCode: keyCode, modifiers: definition.modifiers))
+        }
+        let failed = shortcut.register(registrations)
+        shortcutError = failed.isEmpty ? nil : "部分快捷键未能注册，可能与系统或其他应用冲突。"
+    }
+
+    private func saveTools() { UserDefaults.standard.set(try? JSONEncoder().encode(customTools), forKey: toolKey) }
+    private func updateLaunchAtLogin() {
+        if launchAtLogin { try? SMAppService.mainApp.register() }
+        else { try? SMAppService.mainApp.unregister() }
+    }
+}

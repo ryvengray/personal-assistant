@@ -1,0 +1,87 @@
+import AppKit
+
+enum AssistantItem: Identifiable {
+    case tool(AssistantTool)
+    case application(InstalledApp)
+    case calculation(String)
+
+    var id: String {
+        switch self {
+        case .tool(let tool): return "tool-\(tool.id)"
+        case .application(let app): return "app-\(app.url.path)"
+        case .calculation(let value): return "calc-\(value)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .tool(let tool): return tool.title
+        case .application(let app): return app.name
+        case .calculation(let value): return value
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .tool(let tool): return tool.hint
+        case .application(let app): return app.url.path
+        case .calculation: return "计算结果"
+        }
+    }
+
+    var icon: NSImage? {
+        switch self {
+        case .tool(let tool): return NSImage(systemSymbolName: tool.symbol, accessibilityDescription: tool.title)
+        case .application(let app): return app.icon
+        case .calculation: return NSImage(systemSymbolName: "function", accessibilityDescription: "计算")
+        }
+    }
+}
+
+struct AssistantTool: Identifiable, Codable, Hashable {
+    enum Kind: String, Codable, CaseIterable { case translate, json, clipboard }
+    let id: String
+    var title: String
+    var command: String
+    var hint: String
+    var symbol: String
+    var kind: Kind
+
+    static let defaults: [AssistantTool] = [
+        .init(id: "translate", title: "翻译", command: "translate", hint: "translate + 空格 + 文本", symbol: "character.bubble", kind: .translate),
+        .init(id: "json", title: "JSON 查看与编辑", command: "json", hint: "json + 空格 + JSON", symbol: "curlybraces", kind: .json),
+        .init(id: "clipboard", title: "剪贴板历史", command: "clipboard", hint: "clipboard + 空格", symbol: "clipboard", kind: .clipboard)
+    ]
+}
+
+struct InstalledApp: Identifiable {
+    let url: URL
+    let name: String
+    let icon: NSImage
+    let searchTerms: [String]
+    var id: URL { url }
+
+    func matchScore(_ query: String) -> Int? {
+        let key = Self.normalize(query)
+        guard !key.isEmpty else { return nil }
+        return searchTerms.compactMap { term -> Int? in
+            if term == key { return 0 }
+            if term.hasPrefix(key) { return 1 }
+            if term.contains(key) { return 2 }
+            return nil
+        }.min()
+    }
+
+    static func normalize(_ value: String) -> String {
+        value.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: Locale(identifier: "zh_CN"))
+            .filter { !$0.isWhitespace }
+    }
+
+    static func terms(for names: [String]) -> [String] {
+        Array(Set(names.flatMap { name -> [String] in
+            let latin = name.applyingTransform(.toLatin, reverse: false) ?? name
+            let initials = latin.split(whereSeparator: { $0.isWhitespace }).compactMap(\.first).map(String.init).joined()
+            return [normalize(name), normalize(latin), normalize(initials)]
+        })).filter { !$0.isEmpty }
+    }
+}

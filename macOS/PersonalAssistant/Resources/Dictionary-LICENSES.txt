@@ -1,0 +1,30 @@
+离线词典数据来源 / Offline Dictionary Data Credits
+
+本应用查询完全离线。点击例句作者链接才会在浏览器打开外部来源页面。
+各数据表保留各自许可。
+
+1. ECDICT — 英汉释义、英文释义、音标及词形变化
+https://github.com/skywind3000/ECDICT
+Copyright (c) 2025 Linwei. 项目标注 MIT License。
+完整 MIT 声明随包提供于 ECDICT-LICENSE.txt。
+音标沿用词库原文，不保证每词都有音标，也不将它标为英美双音标。
+原始数据汇集自多个来源，项目 README 描述了收集过程。
+
+2. CC-CEDICT — 简繁中文词条及英文释义
+https://www.mdbg.net/chinese/dictionary?page=cc-cedict
+由 CC-CEDICT 贡献者共同编写。
+许可：Creative Commons Attribution-ShareAlike 4.0 International
+https://creativecommons.org/licenses/by-sa/4.0/
+本应用将原始 CEDICT 文本转换为 SQLite chinese 表；分隔符 / 转换为 ; 。
+该派生表按 CC BY-SA 4.0 提供。重建脚本随项目提供于 macOS/Scripts/build_dictionary.py。
+
+3. Tatoeba — 中英双语例句
+https://tatoeba.org/ 和 https://downloads.tatoeba.org/exports/
+许可：Creative Commons Attribution 2.0 France
+https://creativecommons.org/licenses/by/2.0/fr/
+英文与中文每句保留原句 ID、作者名和来源链接，显示在例句下方。
+仅选用有直接翻译链接、作者记录且长度合适的句对，去除重复句对。
+句子文本未经翻译或生成；不是人工按当前义项挑选的例句。
+完整语料中部分句子另有 CC0 授权，本版统一保留署名。
+
+数据版本、下载地址和 SHA-256 见随包 dictionary-manifest.json。
