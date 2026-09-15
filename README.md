@@ -47,6 +47,16 @@ xcodebuild -project macOS/PersonalAssistant.xcodeproj \
 
 `dictionary.sqlite` 是本地生成的约 119MB 数据文件，已被 Git 忽略，避免普通 Git 托管平台的单文件大小限制。克隆项目后如需启用离线翻译，请按 [词典说明](macOS/DICTIONARY.md) 运行构建脚本；应用运行时不需要网络。
 
+## 生成安装包
+
+本机具备词典资源后，可生成可拖拽安装的 DMG：
+
+```sh
+zsh macOS/Scripts/build_dmg.sh
+```
+
+产物为 `dist/PersonalAssistant.dmg`。打开后，把 `PersonalAssistant.app` 拖到“应用程序”快捷方式即可安装。该脚本生成的是本机未签名、未公证版本；第一次打开如被系统拦截，请在“系统设置 → 隐私与安全性”确认打开。
+
 ## Git 约定
 
 `.gitignore` 已排除 Xcode 用户状态、构建产物、系统杂项和可再生的词典数据库。源码、工程文件、测试、词典构建脚本与许可说明会纳入版本控制。

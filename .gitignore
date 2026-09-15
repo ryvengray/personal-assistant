@@ -9,6 +9,7 @@ xcuserdata/
 *.moved-aside
 DerivedData/
 build/
+dist/
 
 # Swift Package Manager
 .build/
