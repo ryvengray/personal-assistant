@@ -148,7 +148,7 @@ final class LauncherPanelController {
                 case 36: // Return
                     store.executeSelection(); return nil
                 case 53: // Escape
-                    store.cancelCurrentStep(); return nil
+                    store.dismissLauncher(); return nil
                 case 51: // Delete / Backspace
                     if store.removeEmptyToolPrefix() { return nil }
                     return event
@@ -178,6 +178,14 @@ final class LauncherPanelController {
             guard let self, self.presentationRevision == revision, self.wantsPresentation else { return }
             self.updateLayout(for: store.query, hasResults: store.hasResultPanel, animate: false)
             panel.contentView?.displayIfNeeded()
+            // The first presentation can happen before SwiftUI has installed
+            // the TextField as a responder. Request focus after that pass.
+            store.focusRequest = UUID()
+            self.focusSearchField(in: panel)
+            DispatchQueue.main.async { [weak self, weak panel] in
+                guard let self, let panel else { return }
+                self.focusSearchField(in: panel)
+            }
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.14
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
@@ -237,5 +245,20 @@ final class LauncherPanelController {
         } else {
             panel.setFrame(targetFrame, display: true)
         }
+    }
+
+    private func focusSearchField(in panel: NSPanel) {
+        guard panel.isKeyWindow, let contentView = panel.contentView else { return }
+        _ = focusEditableTextField(in: contentView)
+    }
+
+    private func focusEditableTextField(in view: NSView) -> Bool {
+        if let textField = view as? NSTextField, textField.isEditable, textField.isEnabled {
+            return textField.window?.makeFirstResponder(textField) == true
+        }
+        for subview in view.subviews {
+            if focusEditableTextField(in: subview) { return true }
+        }
+        return false
     }
 }

@@ -10,7 +10,14 @@ final class AssistantStore: ObservableObject {
         didSet {
             selectedIndex = 0
             scheduleTranslation()
-            LauncherPanelController.shared.updateLayout(for: query, hasResults: hasResultPanel)
+            // Let SwiftUI apply the new query and result hierarchy first. If the
+            // window is resized in the same update pass, the search field can
+            // briefly jump as the result panel is inserted.
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                guard let self else { return }
+                LauncherPanelController.shared.updateLayout(for: query, hasResults: hasResultPanel)
+            }
         }
     }
     @Published var focusRequest = UUID()
@@ -258,6 +265,11 @@ final class AssistantStore: ObservableObject {
             LauncherPanelController.shared.hidePreservingState()
             LauncherPanelController.shared.restorePreviousApplication()
         }
+    }
+
+    func dismissLauncher() {
+        LauncherPanelController.shared.hidePreservingState()
+        LauncherPanelController.shared.restorePreviousApplication()
     }
 
     /// When a plugin badge owns the command prefix, a backspace on an empty
