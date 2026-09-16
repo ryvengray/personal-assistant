@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 private final class AssistantPanel: NSPanel {
@@ -31,6 +32,7 @@ final class LauncherPanelController {
     private var activationObserver: NSObjectProtocol?
     private var deactivationObserver: NSObjectProtocol?
     private var isPreparingPresentation = false
+    private var previousApplication: NSRunningApplication?
 
     var isPresented: Bool {
         panel?.isVisible == true && wantsPresentation && !isHiding
@@ -39,6 +41,41 @@ final class LauncherPanelController {
     func prepareForPresentation() {
         // Reset the query without starting a resize against the previous results.
         isPreparingPresentation = true
+        // Keep the app that was active before the launcher took focus. Clipboard
+        // selection can then return focus to it and complete the paste there.
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           frontmost != NSRunningApplication.current {
+            previousApplication = frontmost
+        } else {
+            previousApplication = nil
+        }
+    }
+
+    func pasteIntoPreviousApplication() {
+        guard let application = activatePreviousApplication() else { return }
+        // Activation is asynchronous. Posting after the next run-loop turn gives
+        // the target application time to make its editing view first responder.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            guard application.isActive else { return }
+            guard let source = CGEventSource(stateID: .combinedSessionState),
+                  let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
+                  let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else { return }
+            keyDown.flags = .maskCommand
+            keyUp.flags = .maskCommand
+            keyDown.post(tap: .cghidEventTap)
+            keyUp.post(tap: .cghidEventTap)
+        }
+    }
+
+    func restorePreviousApplication() {
+        _ = activatePreviousApplication()
+    }
+
+    private func activatePreviousApplication() -> NSRunningApplication? {
+        guard let application = previousApplication,
+              application != NSRunningApplication.current else { return nil }
+        application.activate(options: [.activateIgnoringOtherApps])
+        return application
     }
 
     func show(store: AssistantStore) {
@@ -128,9 +165,8 @@ final class LauncherPanelController {
         isHiding = false
         isPreparingPresentation = false
         updateLayout(for: store.query, hasResults: store.hasResultPanel, animate: false)
-        // Resolve layout before the first visible frame. Keep the glass stationary:
-        // moving the entire window also moves the backdrop sampling region.
-        panel.contentView?.layoutSubtreeIfNeeded()
+        // The hosting view lays itself out as part of the next display pass.
+        // Do not force a subtree layout here: SwiftUI may already be laying it out.
         if !wasVisible { panel.alphaValue = 0 }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -141,7 +177,6 @@ final class LauncherPanelController {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.presentationRevision == revision, self.wantsPresentation else { return }
             self.updateLayout(for: store.query, hasResults: store.hasResultPanel, animate: false)
-            panel.contentView?.layoutSubtreeIfNeeded()
             panel.contentView?.displayIfNeeded()
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.14

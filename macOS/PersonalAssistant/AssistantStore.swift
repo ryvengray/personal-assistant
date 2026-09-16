@@ -232,6 +232,7 @@ final class AssistantStore: ObservableObject {
     func copyClipboard(_ entry: ClipboardEntry) {
         clipboard.copy(entry)
         LauncherPanelController.shared.hidePreservingState()
+        LauncherPanelController.shared.pasteIntoPreviousApplication()
     }
 
     /// Exact results are already the requested lookup. Only suggestion chips
@@ -254,7 +255,8 @@ final class AssistantStore: ObservableObject {
             query = ""
             selectedIndex = 0
         } else {
-            LauncherPanelController.shared.hide()
+            LauncherPanelController.shared.hidePreservingState()
+            LauncherPanelController.shared.restorePreviousApplication()
         }
     }
 

@@ -18,7 +18,7 @@ struct ClipboardView: View {
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
                 Spacer()
-                Text("↑↓ 选择 · ↵ 复制").font(.caption2).foregroundStyle(.tertiary)
+                Text("↑↓ 选择 · ↵ 粘贴").font(.caption2).foregroundStyle(.tertiary)
             }
             .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
             .padding(.horizontal, 18).padding(.top, 13).padding(.bottom, 8)
@@ -90,7 +90,7 @@ private struct ClipboardRow: View {
                     Text(imageMetadata).font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text(entry.preview).font(.system(size: 14)).lineLimit(3).multilineTextAlignment(.leading)
-                    Text("\(entry.characterCount ?? 0) 个字符 · 完整内容将被复制")
+                    Text("\(entry.characterCount ?? 0) 个字符")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
