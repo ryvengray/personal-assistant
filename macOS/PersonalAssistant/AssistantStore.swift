@@ -32,6 +32,7 @@ final class AssistantStore: ObservableObject {
     private var translationCopyTask: Task<Void, Never>?
     @Published var jsonToEdit: String?
     @Published var error: String?
+    @Published var shouldOpenAccessibilitySettings = false
     @Published var copiedCalculation: String?
     private var copyFeedbackTask: Task<Void, Never>?
     var clipboard: ClipboardMonitor
@@ -163,11 +164,19 @@ final class AssistantStore: ObservableObject {
         return tools + appResults
     }
 
-    /// A normal global invocation restores the previous search. Only explicit
-    /// quick commands replace it with a new command prefix.
+    /// A plugin shortcut restores its in-progress state only when it targets
+    /// that same plugin. Returning through the normal launcher starts outside
+    /// the plugin, so its command and argument are cleared.
     func showLauncher(prefill: String? = nil) {
         LauncherPanelController.shared.prepareForPresentation()
-        if let prefill { query = prefill }
+        if let prefill {
+            let targetTool = tool(matchingShortcutPrefill: prefill)
+            if targetTool == nil || targetTool?.command != activeTool?.command {
+                query = prefill
+            }
+        } else if activeTool != nil {
+            query = ""
+        }
         selectedIndex = 0
         LauncherPanelController.shared.show(store: self)
     }
@@ -238,8 +247,30 @@ final class AssistantStore: ObservableObject {
 
     func copyClipboard(_ entry: ClipboardEntry) {
         clipboard.copy(entry)
+        switch LauncherPanelController.shared.automaticPasteReadiness() {
+        case .ready:
+            break
+        case .accessibilityPermissionRequired:
+            shouldOpenAccessibilitySettings = true
+            error = "内容已复制。要自动粘贴，请在“系统设置 → 隐私与安全性 → 辅助功能”中允许 Personal Assistant，然后重新选择该条目。"
+            return
+        case .noPreviousApplication:
+            shouldOpenAccessibilitySettings = false
+            error = "内容已复制，但没有识别到唤起前的应用。请先在要输入内容的应用中使用全局快捷键打开剪贴板。"
+            return
+        }
         LauncherPanelController.shared.hidePreservingState()
-        LauncherPanelController.shared.pasteIntoPreviousApplication()
+        LauncherPanelController.shared.pasteIntoPreviousApplication { [weak self] message in
+            guard let self else { return }
+            self.shouldOpenAccessibilitySettings = false
+            self.error = message
+            LauncherPanelController.shared.show(store: self)
+        }
+    }
+
+    func openAccessibilitySettings() {
+        shouldOpenAccessibilitySettings = false
+        LauncherPanelController.shared.openAccessibilitySettings()
     }
 
     /// Exact results are already the requested lookup. Only suggestion chips
@@ -328,6 +359,11 @@ final class AssistantStore: ObservableObject {
         let text = definition.prefill.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         showLauncher(prefill: text + " ")
+    }
+
+    private func tool(matchingShortcutPrefill prefill: String) -> AssistantTool? {
+        let text = prefill.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return allTools.first { text == $0.command || text.hasPrefix($0.command + " ") }
     }
 
     private func saveShortcutSettings() {

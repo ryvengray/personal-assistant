@@ -89,7 +89,14 @@ struct LauncherView: View {
         }
         .onChange(of: assistant.query) { assistant.selectedIndex = 0 }
         .sheet(isPresented: Binding(get: { assistant.jsonToEdit != nil }, set: { if !$0 { assistant.jsonToEdit = nil } })) { JSONEditorView(text: assistant.jsonToEdit ?? "") }
-        .alert("Personal Assistant", isPresented: Binding(get: { assistant.error != nil }, set: { if !$0 { assistant.error = nil } })) { Button("好", role: .cancel) {} } message: { Text(assistant.error ?? "") }
+        .alert("Personal Assistant", isPresented: Binding(get: { assistant.error != nil }, set: { if !$0 { assistant.error = nil } })) {
+            if assistant.shouldOpenAccessibilitySettings {
+                Button("打开辅助功能设置") { assistant.openAccessibilitySettings() }
+            }
+            Button(assistant.shouldOpenAccessibilitySettings ? "稍后" : "好", role: .cancel) {
+                assistant.shouldOpenAccessibilitySettings = false
+            }
+        } message: { Text(assistant.error ?? "") }
     }
 
     private func completionLabel(_ item: AssistantItem) -> String {

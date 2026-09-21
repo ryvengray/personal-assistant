@@ -1,6 +1,8 @@
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
 import SwiftUI
+import OSLog
 
 private final class AssistantPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -23,6 +25,12 @@ private final class TransparentHostingView<Content: View>: NSHostingView<Content
 /// A dedicated panel avoids relying on SwiftUI Window scene restoration when the app is menu-bar only.
 @MainActor
 final class LauncherPanelController {
+    enum AutomaticPasteReadiness {
+        case ready
+        case noPreviousApplication
+        case accessibilityPermissionRequired
+    }
+
     static let shared = LauncherPanelController()
     private var panel: NSPanel?
     private var keyMonitor: Any?
@@ -33,12 +41,18 @@ final class LauncherPanelController {
     private var deactivationObserver: NSObjectProtocol?
     private var isPreparingPresentation = false
     private var previousApplication: NSRunningApplication?
+    private var previousWindow: AXUIElement?
+    private var previousInput: AXUIElement?
+    private var previousSelection: CFTypeRef?
+    private var pasteTask: Task<Void, Never>?
+    private let pasteLogger = Logger(subsystem: "com.ryven.personalassistant", category: "ClipboardPaste")
 
     var isPresented: Bool {
         panel?.isVisible == true && wantsPresentation && !isHiding
     }
 
     func prepareForPresentation() {
+        pasteTask?.cancel()
         // Reset the query without starting a resize against the previous results.
         isPreparingPresentation = true
         // Keep the app that was active before the launcher took focus. Clipboard
@@ -46,25 +60,112 @@ final class LauncherPanelController {
         if let frontmost = NSWorkspace.shared.frontmostApplication,
            frontmost != NSRunningApplication.current {
             previousApplication = frontmost
-        } else {
+            previousWindow = nil
+            previousInput = nil
+            previousSelection = nil
+            if AXIsProcessTrusted() {
+                let application = AXUIElementCreateApplication(frontmost.processIdentifier)
+                AXUIElementSetMessagingTimeout(application, 0.2)
+                previousWindow = accessibilityElement(application, attribute: kAXFocusedWindowAttribute)
+                previousInput = accessibilityElement(application, attribute: kAXFocusedUIElementAttribute)
+                if let input = previousInput {
+                    AXUIElementCopyAttributeValue(input, kAXSelectedTextRangeAttribute as CFString, &previousSelection)
+                }
+            }
+        } else if !isPresented {
             previousApplication = nil
+            previousWindow = nil
+            previousInput = nil
+            previousSelection = nil
         }
     }
 
-    func pasteIntoPreviousApplication() {
-        guard let application = activatePreviousApplication() else { return }
-        // Activation is asynchronous. Posting after the next run-loop turn gives
-        // the target application time to make its editing view first responder.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            guard application.isActive else { return }
-            guard let source = CGEventSource(stateID: .combinedSessionState),
-                  let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-                  let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else { return }
-            keyDown.flags = .maskCommand
-            keyUp.flags = .maskCommand
-            keyDown.post(tap: .cghidEventTap)
-            keyUp.post(tap: .cghidEventTap)
+    func pasteIntoPreviousApplication(onFailure: @escaping (String) -> Void) {
+        pasteTask?.cancel()
+        pasteLogger.notice("Starting paste; target PID=\(self.previousApplication?.processIdentifier ?? -1)")
+        guard let application = activatePreviousApplication() else {
+            onFailure("无法返回原应用，内容已复制，可手动粘贴。")
+            return
         }
+        let window = previousWindow
+        let input = previousInput
+        let selection = previousSelection
+        let revision = presentationRevision
+        pasteTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let deadline = ContinuousClock.now + .seconds(2)
+            let target = AXUIElementCreateApplication(application.processIdentifier)
+            AXUIElementSetMessagingTimeout(target, 0.2)
+            var restoredFocus = false
+            var readySince: ContinuousClock.Instant?
+            while ContinuousClock.now < deadline {
+                guard !Task.isCancelled, self.presentationRevision == revision,
+                      !self.wantsPresentation else {
+                    self.pasteLogger.notice("Paste cancelled by a new presentation or task cancellation")
+                    return
+                }
+                guard !application.isTerminated else { break }
+                if application.isActive {
+                    if !restoredFocus {
+                        if let window {
+                            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                        }
+                        if let input {
+                            AXUIElementSetAttributeValue(input, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                            if let selection {
+                                AXUIElementSetAttributeValue(input, kAXSelectedTextRangeAttribute as CFString, selection)
+                            }
+                        }
+                        restoredFocus = true
+                    }
+                    let focused = self.accessibilityElement(target, attribute: kAXFocusedUIElementAttribute)
+                    // Some apps do not expose their editor through AX. In that
+                    // case activation restores their own first responder.
+                    let focusReady = input.map { saved in focused.map { CFEqual(saved, $0) } ?? false } ?? true
+                    let heldModifiers = CGEventSource.flagsState(.combinedSessionState)
+                        .intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift])
+                    if focusReady && heldModifiers.isEmpty {
+                        if readySince == nil { readySince = .now }
+                        if let readySince, ContinuousClock.now - readySince >= .milliseconds(60) {
+                            if !self.postPasteShortcut(to: application.processIdentifier) {
+                                onFailure("无法发送粘贴按键，内容已复制，可手动粘贴。")
+                            }
+                            return
+                        }
+                    } else {
+                        readySince = nil
+                    }
+                } else {
+                    // Do not steal focus back if the user switches away after
+                    // the target has become active.
+                    if restoredFocus { break }
+                    readySince = nil
+                }
+                do { try await Task.sleep(for: .milliseconds(30)) } catch { return }
+            }
+            onFailure("未能恢复原输入位置，内容已复制。请回到输入框后按 ⌘V 粘贴。")
+            self.pasteLogger.error("Paste stopped before dispatch: target focus was not ready")
+        }
+    }
+
+    private func accessibilityElement(_ element: AXUIElement, attribute: String) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    /// Sending Command-V to another process is guarded by macOS Accessibility
+    /// permission. Keep a missing paste target distinct from a missing
+    /// permission so users are not incorrectly sent to System Settings.
+    func automaticPasteReadiness() -> AutomaticPasteReadiness {
+        guard let application = previousApplication, !application.isTerminated else { return .noPreviousApplication }
+        return AXIsProcessTrusted() ? .ready : .accessibilityPermissionRequired
+    }
+
+    func openAccessibilitySettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     func restorePreviousApplication() {
@@ -73,9 +174,22 @@ final class LauncherPanelController {
 
     private func activatePreviousApplication() -> NSRunningApplication? {
         guard let application = previousApplication,
-              application != NSRunningApplication.current else { return nil }
-        application.activate(options: [.activateIgnoringOtherApps])
+              application != NSRunningApplication.current, !application.isTerminated else { return nil }
+        NSApp.yieldActivation(to: application)
+        guard application.activate(from: .current, options: []) else { return nil }
         return application
+    }
+
+    private func postPasteShortcut(to processIdentifier: pid_t) -> Bool {
+        guard AXIsProcessTrusted(), let source = CGEventSource(stateID: .privateState),
+              let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else { return false }
+        keyDown.flags = .maskCommand
+        keyUp.flags = .maskCommand
+        keyDown.postToPid(processIdentifier)
+        keyUp.postToPid(processIdentifier)
+        pasteLogger.notice("Dispatched Command-V to PID=\(processIdentifier)")
+        return true
     }
 
     func show(store: AssistantStore) {
@@ -129,10 +243,10 @@ final class LauncherPanelController {
                 // the next main-loop turn before hiding the panel.
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        guard !NSApp.isActive else { return }
+                        guard let self, !NSApp.isActive, self.wantsPresentation else { return }
                         // Clicking or switching to another app hides the visual panel
                         // only. The store remains untouched for a later Cmd+Space.
-                        self?.hidePreservingState()
+                        self.hidePreservingState()
                     }
                 }
             }
@@ -222,6 +336,9 @@ final class LauncherPanelController {
     }
 
     func hidePreservingState() {
+        // Returning focus for a paste also sends didResignActive. A redundant
+        // hide must not invalidate the revision captured by the pending paste.
+        guard wantsPresentation || isHiding || panel?.isVisible == true else { return }
         presentationRevision += 1
         wantsPresentation = false
         isHiding = false
