@@ -16,7 +16,11 @@ final class AssistantStore: ObservableObject {
             Task { @MainActor [weak self] in
                 await Task.yield()
                 guard let self else { return }
-                LauncherPanelController.shared.updateLayout(for: query, hasResults: hasResultPanel)
+                LauncherPanelController.shared.updateLayout(
+                    for: query,
+                    hasResults: hasResultPanel,
+                    isClipboardActive: isClipboardToolActive
+                )
             }
         }
     }
@@ -75,7 +79,10 @@ final class AssistantStore: ObservableObject {
 
     var activeToolArgument: String? {
         guard let command = activeTool?.command else { return nil }
-        return String(query.dropFirst(command.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        // This value is bound directly to the plugin TextField. Strip only
+        // the command separator, preserving whitespace the user is still
+        // typing (for example, the space in "heads up").
+        return String(query.dropFirst(command.count).drop(while: { $0.isWhitespace }))
     }
 
     var translationCommand: String? {
@@ -98,7 +105,8 @@ final class AssistantStore: ObservableObject {
     }
 
     var translationQuery: String? {
-        translationCommand == nil ? nil : activeToolArgument
+        guard translationCommand != nil else { return nil }
+        return activeToolArgument?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var hasResultPanel: Bool { translationQuery != nil || isClipboardToolActive || !results.isEmpty }
@@ -161,7 +169,8 @@ final class AssistantStore: ObservableObject {
             return lhs.app.name.localizedStandardCompare(rhs.app.name) == .orderedAscending
         }
         let appResults = ranked.prefix(12).map { AssistantItem.application($0.app) }
-        return tools + appResults
+        let items = tools + appResults
+        return items.isEmpty ? [.webSearch(text)] : items
     }
 
     /// A plugin shortcut restores its in-progress state only when it targets
@@ -208,7 +217,19 @@ final class AssistantStore: ObservableObject {
             NSWorkspace.shared.openApplication(at: app.url, configuration: .init())
         case .tool(let tool): query = tool.command + " "; focusRequest = UUID()
         case .calculation(let result): copyCalculation(result)
+        case .webSearch(let query): searchWeb(for: query)
         }
+    }
+
+    private func searchWeb(for query: String) {
+        var components = URLComponents(string: "https://www.google.com/search")
+        components?.queryItems = [URLQueryItem(name: "q", value: query)]
+        guard let url = components?.url else {
+            error = "无法创建搜索链接，请重试。"
+            return
+        }
+        LauncherPanelController.shared.hidePreservingState()
+        NSWorkspace.shared.open(url)
     }
 
     func copyCalculation(_ result: String) {

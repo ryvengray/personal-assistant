@@ -32,7 +32,10 @@ struct LauncherView: View {
                 }
             }
             .padding(.horizontal, 22).frame(height: 64)
-            .glassEffect(.regular, in: .capsule)
+            // The glass material adapts to the app behind the launcher and can
+            // become almost white. Keep the search surface consistently dark.
+            .background(Color(red: 0.075, green: 0.075, blue: 0.09), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
             if assistant.translationQuery != nil {
                 TranslationView()
                     .glassEffect(.regular, in: .rect(cornerRadius: 24))
@@ -104,6 +107,7 @@ struct LauncherView: View {
         case .tool(let tool): return tool.command
         case .application(let app): return app.name
         case .calculation(let result): return result
+        case .webSearch(let query): return "Google 搜索“\(query)”"
         }
     }
 

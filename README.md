@@ -17,7 +17,7 @@ macOS/
 
 用 Xcode 打开 `macOS/PersonalAssistant.xcodeproj`，选择 **My Mac** 后运行。首次使用请在「系统设置 → 键盘 → 键盘快捷键 → 聚焦」关闭或改掉系统的 `⌘ Space`，让本应用接管它。
 
-自动粘贴测试请使用 Xcode 的 Debug 开发证书签名构建。项目的 Debug 配置已指定开发团队；其他开发者需在 Signing & Capabilities 中选择自己的团队。临时签名构建的代码哈希会随重新编译变化，可能导致辅助功能权限开关已开启、系统却拒绝当前程序。首次从临时签名切换到开发证书签名时，需要重新授权辅助功能。
+自动粘贴测试请使用 Xcode 的 Debug 开发证书签名构建。Debug 使用 `com.ryven.personalassistant.debug`，DMG 的 Release 使用 `com.ryven.personalassistant`，因此它们会在「辅助功能」中作为两个独立应用分别授权一次。项目的 Debug 配置已指定开发团队；其他开发者需在 Signing & Capabilities 中选择自己的团队。临时签名构建的代码哈希会随重新编译变化，可能导致辅助功能权限开关已开启、系统却拒绝当前程序。首次从临时签名切换到开发证书签名时，需要重新授权辅助功能。
 
 也可以在终端进行仅用于编译检查的无签名 Debug 构建（不建议用来反复测试辅助功能权限）：
 

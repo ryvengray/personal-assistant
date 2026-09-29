@@ -127,8 +127,8 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_LSUIElement = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.ryven.personalassistant;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.ryven.personalassistant.debug;
+				PRODUCT_NAME = "PAS Debug";
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 			};
@@ -144,14 +144,14 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 9C9CZ2NBM5;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_LSUIElement = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ryven.personalassistant;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = PAS;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 			};

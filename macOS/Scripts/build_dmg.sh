@@ -9,8 +9,8 @@ project_root="${script_dir:h:h}"
 macos_dir="${project_root}/macOS"
 output_dir="${project_root}/dist"
 derived_data="${output_dir}/DerivedData"
-app_path="${derived_data}/Build/Products/Release/PersonalAssistant.app"
-dmg_path="${output_dir}/PersonalAssistant.dmg"
+app_path="${derived_data}/Build/Products/Release/PAS.app"
+dmg_path="${output_dir}/PAS.dmg"
 staging_dir="$(mktemp -d /private/tmp/personal-assistant-dmg.XXXXXX)"
 
 cleanup() {
@@ -39,7 +39,7 @@ if [[ ! -d "${app_path}" ]]; then
 fi
 
 mkdir -p "${staging_dir}/Personal Assistant"
-ditto "${app_path}" "${staging_dir}/Personal Assistant/PersonalAssistant.app"
+ditto "${app_path}" "${staging_dir}/Personal Assistant/PAS.app"
 ln -s /Applications "${staging_dir}/Personal Assistant/应用程序"
 
 hdiutil create \

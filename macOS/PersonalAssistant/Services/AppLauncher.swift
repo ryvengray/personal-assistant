@@ -39,7 +39,15 @@ final class AppLauncher {
                     }
                 }
             }
-            let aliases: [String: [String]] = ["WeChat": ["微信"], "Lark": ["飞书"], "Feishu": ["飞书"]]
+            // Some Apple apps use the newer `.loctable` format, which is not
+            // exposed through InfoPlist.strings. Keep their localized Finder
+            // names searchable until LaunchServices exposes those tables.
+            let aliases: [String: [String]] = [
+                "WeChat": ["微信"],
+                "Lark": ["飞书"],
+                "Feishu": ["飞书"],
+                "Passwords": ["密码"]
+            ]
             names += aliases[filename] ?? []
             let name = chineseDisplayName ?? aliases[filename]?.first
                 ?? (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)

@@ -278,7 +278,9 @@ final class LauncherPanelController {
         let wasVisible = panel.isVisible
         isHiding = false
         isPreparingPresentation = false
-        updateLayout(for: store.query, hasResults: store.hasResultPanel, animate: false)
+        updateLayout(for: store.query, hasResults: store.hasResultPanel,
+                     isClipboardActive: store.isClipboardToolActive, animate: false)
+        position(panel, on: activeScreen())
         // The hosting view lays itself out as part of the next display pass.
         // Do not force a subtree layout here: SwiftUI may already be laying it out.
         if !wasVisible { panel.alphaValue = 0 }
@@ -290,7 +292,8 @@ final class LauncherPanelController {
         // stale result layers before revealing the first visible frame.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.presentationRevision == revision, self.wantsPresentation else { return }
-            self.updateLayout(for: store.query, hasResults: store.hasResultPanel, animate: false)
+            self.updateLayout(for: store.query, hasResults: store.hasResultPanel,
+                              isClipboardActive: store.isClipboardToolActive, animate: false)
             panel.contentView?.displayIfNeeded()
             // The first presentation can happen before SwiftUI has installed
             // the TextField as a responder. Request focus after that pass.
@@ -346,10 +349,12 @@ final class LauncherPanelController {
         panel?.alphaValue = 1
     }
 
-    func updateLayout(for query: String, hasResults: Bool, animate: Bool = true) {
+    func updateLayout(for query: String, hasResults: Bool, isClipboardActive: Bool = false, animate: Bool = true) {
         guard let panel, !isPreparingPresentation else { return }
         let expanded = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasResults
-        let targetSize = NSSize(width: 656, height: expanded ? 360 : 80)
+        // Clipboard rows carry multi-line previews, so a regular results panel
+        // only exposes a few entries. Give that tool a dedicated taller view.
+        let targetSize = NSSize(width: 656, height: isClipboardActive ? 560 : (expanded ? 360 : 80))
         guard panel.frame.size != targetSize else { return }
         let top = panel.frame.maxY
         let targetFrame = NSRect(x: panel.frame.minX, y: top - targetSize.height, width: targetSize.width, height: targetSize.height)
@@ -362,6 +367,25 @@ final class LauncherPanelController {
         } else {
             panel.setFrame(targetFrame, display: true)
         }
+    }
+
+    /// A global shortcut has no originating window of its own. The pointer is
+    /// consequently the best representation of the display the user is
+    /// currently working on, rather than `NSScreen.main`, which can remain the
+    /// primary display while another display is in use.
+    private func activeScreen() -> NSScreen? {
+        let pointer = NSEvent.mouseLocation
+        return NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main
+    }
+
+    private func position(_ panel: NSPanel, on screen: NSScreen?) {
+        guard let screen else { return }
+        let visibleFrame = screen.visibleFrame
+        let origin = NSPoint(
+            x: visibleFrame.midX - panel.frame.width / 2,
+            y: visibleFrame.midY - panel.frame.height / 2
+        )
+        panel.setFrameOrigin(origin)
     }
 
     private func focusSearchField(in panel: NSPanel) {

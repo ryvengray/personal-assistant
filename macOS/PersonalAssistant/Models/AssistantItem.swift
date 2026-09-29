@@ -4,12 +4,14 @@ enum AssistantItem: Identifiable {
     case tool(AssistantTool)
     case application(InstalledApp)
     case calculation(String)
+    case webSearch(String)
 
     var id: String {
         switch self {
         case .tool(let tool): return "tool-\(tool.id)"
         case .application(let app): return "app-\(app.url.path)"
         case .calculation(let value): return "calc-\(value)"
+        case .webSearch(let query): return "web-search-\(query)"
         }
     }
 
@@ -18,6 +20,7 @@ enum AssistantItem: Identifiable {
         case .tool(let tool): return tool.title
         case .application(let app): return app.name
         case .calculation(let value): return value
+        case .webSearch(let query): return "Google 搜索“\(query)”"
         }
     }
 
@@ -26,6 +29,7 @@ enum AssistantItem: Identifiable {
         case .tool(let tool): return tool.hint
         case .application(let app): return app.url.path
         case .calculation: return "计算结果"
+        case .webSearch: return "在默认浏览器中搜索"
         }
     }
 
@@ -34,6 +38,7 @@ enum AssistantItem: Identifiable {
         case .tool(let tool): return NSImage(systemSymbolName: tool.symbol, accessibilityDescription: tool.title)
         case .application(let app): return app.icon
         case .calculation: return NSImage(systemSymbolName: "function", accessibilityDescription: "计算")
+        case .webSearch: return NSImage(systemSymbolName: "globe", accessibilityDescription: "Google 搜索")
         }
     }
 }
