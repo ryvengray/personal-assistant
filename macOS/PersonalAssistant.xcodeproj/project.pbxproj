@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXFileReference section */
-		A00000000000000000000001 /* PersonalAssistant.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = PersonalAssistant.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000001 /* PAS Debug.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = "PAS Debug.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -29,7 +29,7 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000003 /* PersonalAssistant */,
-				A00000000000000000000001 /* PersonalAssistant.app */,
+				A00000000000000000000001 /* PAS Debug.app */,
 			);
 			sourceTree = "<group>";
 		};
@@ -53,7 +53,7 @@
 			);
 			name = PersonalAssistant;
 			productName = PersonalAssistant;
-			productReference = A00000000000000000000001 /* PersonalAssistant.app */;
+			productReference = A00000000000000000000001 /* PAS Debug.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -126,7 +126,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_LSUIElement = YES;
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MACOSX_DEPLOYMENT_TARGET = 15.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ryven.personalassistant.debug;
 				PRODUCT_NAME = "PAS Debug";
 				SDKROOT = macosx;
@@ -149,7 +149,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_LSUIElement = YES;
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MACOSX_DEPLOYMENT_TARGET = 15.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ryven.personalassistant;
 				PRODUCT_NAME = PAS;
 				SDKROOT = macosx;

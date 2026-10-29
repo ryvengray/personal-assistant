@@ -6,6 +6,31 @@ struct LauncherView: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            searchBar
+            contentPanel
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color.clear)
+        .containerBackground(.clear, for: .window)
+        .preferredColorScheme(.dark)
+        .onAppear { focused = true }
+        .onChange(of: assistant.focusRequest) {
+            focused = true
+        }
+        .onChange(of: assistant.query) { assistant.selectedIndex = 0 }
+        .sheet(isPresented: Binding(get: { assistant.jsonToEdit != nil }, set: { if !$0 { assistant.jsonToEdit = nil } })) { JSONEditorView(text: assistant.jsonToEdit ?? "") }
+        .alert("Personal Assistant", isPresented: Binding(get: { assistant.error != nil }, set: { if !$0 { assistant.error = nil } })) {
+            if assistant.shouldOpenAccessibilitySettings {
+                Button("打开辅助功能设置") { assistant.openAccessibilitySettings() }
+            }
+            Button(assistant.shouldOpenAccessibilitySettings ? "稍后" : "好", role: .cancel) {
+                assistant.shouldOpenAccessibilitySettings = false
+            }
+        } message: { Text(assistant.error ?? "") }
+    }
+
+    private var searchBar: some View {
             HStack(spacing: 13) {
                 Image(systemName: "magnifyingglass").font(.system(size: 23, weight: .regular)).foregroundStyle(.secondary)
                 if let tool = assistant.activeTool {
@@ -36,19 +61,42 @@ struct LauncherView: View {
             // become almost white. Keep the search surface consistently dark.
             .background(Color(red: 0.075, green: 0.075, blue: 0.09), in: Capsule())
             .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private var contentPanel: some View {
             if assistant.translationQuery != nil {
                 TranslationView()
-                    .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                    .modifier(LauncherPanelMaterial())
                     .transition(.identity)
             } else if assistant.isClipboardToolActive {
                 ClipboardView(clipboard: assistant.clipboard)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                    .modifier(LauncherPanelMaterial())
                     .transition(.identity)
             } else if !assistant.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !assistant.results.isEmpty {
+                resultsList
+            }
+    }
+
+    private var resultsList: some View {
                 ScrollViewReader { proxy in
                 ScrollView {
                 LazyVStack(spacing: 4) {
                 ForEach(Array(assistant.results.enumerated()), id: \.element.id) { index, item in
+                    resultRow(item, at: index)
+                }
+                }
+                .padding(10)
+                }
+                .onChange(of: assistant.selectedIndex) {
+                    if let item = assistant.results[safe: assistant.selectedIndex] { proxy.scrollTo(item.id) }
+                }
+                }
+                .modifier(LauncherPanelMaterial())
+                .transition(.identity)
+    }
+
+    private func resultRow(_ item: AssistantItem, at index: Int) -> some View {
                 Button { assistant.selectedIndex = index; assistant.execute(item) } label: {
                 HStack(spacing: 12) {
                     if let icon = item.icon { Image(nsImage: icon).resizable().frame(width: 25, height: 25) }
@@ -69,37 +117,6 @@ struct LauncherView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 16))
                 }
                 .buttonStyle(.plain).id(item.id)
-                }
-                }
-                .padding(10)
-                }
-                .onChange(of: assistant.selectedIndex) {
-                    if let item = assistant.results[safe: assistant.selectedIndex] { proxy.scrollTo(item.id) }
-                }
-                }
-                .glassEffect(.regular, in: .rect(cornerRadius: 24))
-                .transition(.identity)
-            }
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color.clear)
-        .containerBackground(.clear, for: .window)
-        .preferredColorScheme(.dark)
-        .onAppear { focused = true }
-        .onChange(of: assistant.focusRequest) {
-            focused = true
-        }
-        .onChange(of: assistant.query) { assistant.selectedIndex = 0 }
-        .sheet(isPresented: Binding(get: { assistant.jsonToEdit != nil }, set: { if !$0 { assistant.jsonToEdit = nil } })) { JSONEditorView(text: assistant.jsonToEdit ?? "") }
-        .alert("Personal Assistant", isPresented: Binding(get: { assistant.error != nil }, set: { if !$0 { assistant.error = nil } })) {
-            if assistant.shouldOpenAccessibilitySettings {
-                Button("打开辅助功能设置") { assistant.openAccessibilitySettings() }
-            }
-            Button(assistant.shouldOpenAccessibilitySettings ? "稍后" : "好", role: .cancel) {
-                assistant.shouldOpenAccessibilitySettings = false
-            }
-        } message: { Text(assistant.error ?? "") }
     }
 
     private func completionLabel(_ item: AssistantItem) -> String {
@@ -134,3 +151,20 @@ struct LauncherView: View {
 }
 
 extension Collection { subscript(safe index: Index) -> Element? { indices.contains(index) ? self[index] : nil } }
+
+/// Older Xcode versions cannot resolve the Liquid Glass API, even behind an
+/// availability check. Keep the SDK-dependent code out of their compilation.
+private struct LauncherPanelMaterial: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: .rect(cornerRadius: 24))
+        } else {
+            content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+        }
+        #else
+        content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+        #endif
+    }
+}
