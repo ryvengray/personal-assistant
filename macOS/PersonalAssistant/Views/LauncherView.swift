@@ -73,6 +73,10 @@ struct LauncherView: View {
                 ClipboardView(clipboard: assistant.clipboard)
                     .modifier(LauncherPanelMaterial())
                     .transition(.identity)
+            } else if assistant.isScriptsToolActive {
+                ScriptsView(runner: assistant.scripts)
+                    .modifier(LauncherPanelMaterial())
+                    .transition(.identity)
             } else if !assistant.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !assistant.results.isEmpty {
                 resultsList
             }

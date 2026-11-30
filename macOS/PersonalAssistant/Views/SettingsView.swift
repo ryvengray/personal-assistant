@@ -4,7 +4,7 @@ import SwiftUI
 
 struct SettingsView: View {
     private enum Destination: String, CaseIterable, Identifiable {
-        case general, translate, json, clipboard
+        case general, translate, json, clipboard, scripts
 
         var id: Self { self }
         var title: String {
@@ -13,6 +13,7 @@ struct SettingsView: View {
             case .translate: return "翻译"
             case .json: return "JSON"
             case .clipboard: return "剪贴板"
+            case .scripts: return "脚本"
             }
         }
         var symbol: String {
@@ -21,6 +22,7 @@ struct SettingsView: View {
             case .translate: return "character.bubble"
             case .json: return "curlybraces"
             case .clipboard: return "clipboard"
+            case .scripts: return "terminal"
             }
         }
     }
@@ -46,7 +48,7 @@ struct SettingsView: View {
                         .tag(Destination.general)
                 }
                 Section("插件") {
-                    ForEach([Destination.translate, .json, .clipboard]) { destination in
+                    ForEach([Destination.translate, .json, .clipboard, .scripts]) { destination in
                         Label(destination.title, systemImage: destination.symbol).tag(destination)
                     }
                 }
@@ -59,6 +61,7 @@ struct SettingsView: View {
                 case .translate: translationSettings
                 case .json: jsonSettings
                 case .clipboard: clipboardSettings
+                case .scripts: ScriptsSettingsView(runner: assistant.scripts)
                 }
             }
             .navigationTitle(selection.title)
@@ -116,6 +119,7 @@ struct SettingsView: View {
                     Text("翻译").tag(AssistantTool.Kind.translate)
                     Text("JSON 编辑").tag(AssistantTool.Kind.json)
                     Text("剪贴板").tag(AssistantTool.Kind.clipboard)
+                    Text("脚本").tag(AssistantTool.Kind.scripts)
                 }.pickerStyle(.segmented)
                 Button("添加") {
                     assistant.addCustomTool(command: command, title: title, kind: kind)
@@ -258,5 +262,103 @@ struct SettingsView: View {
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
         localKeyMonitor = nil
         recordingTarget = nil
+    }
+}
+
+private struct ScriptsSettingsView: View {
+    @ObservedObject var runner: ScriptRunner
+
+    var body: some View {
+        Form {
+            Section("本地 Shell 脚本") {
+                Text("输入 scripts + 空格或按默认快捷键 ⌥S 打开脚本工具，输入脚本文件名并按回车即可执行，日志将在面板下方实时彩色展示。")
+                Text("快捷键可在“通用 → 快捷键”中自定义修改。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button {
+                    runner.pickScriptsFromPanel()
+                } label: {
+                    Label("选择本地脚本文件…", systemImage: "folder.badge.plus")
+                }
+            }
+
+            Section("自带脚本（\(runner.builtInScripts.count)）") {
+                ForEach(runner.builtInScripts) { script in
+                    HStack(spacing: 10) {
+                        Image(systemName: "terminal")
+                            .foregroundStyle(Color(red: 0.44, green: 0.82, blue: 0.94))
+                            .frame(width: 18)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(script.displayTitle).fontWeight(.medium).monospaced()
+                                Text("内置")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6).padding(.vertical, 1.5)
+                                    .background(.primary.opacity(0.08), in: Capsule())
+                            }
+                            Text(script.displaySubtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
+            Section("自定义本地脚本（\(runner.userScripts.count)）") {
+                if runner.userScripts.isEmpty {
+                    Text("尚未添加自定义脚本。点击上方按钮选择本地 .sh、.zsh、.bash 等脚本文件。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(runner.userScripts) { script in
+                        HStack(spacing: 10) {
+                            Image(systemName: script.fileExists ? "terminal" : "exclamationmark.triangle")
+                                .foregroundStyle(script.fileExists ? Color.accentColor : Color.orange)
+                                .frame(width: 18)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(script.fileName).fontWeight(.medium)
+                                    if !script.fileExists {
+                                        Text("文件不存在")
+                                            .font(.caption2)
+                                            .foregroundStyle(.orange)
+                                    }
+                                }
+                                Text(script.displayPath)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer()
+                            if script.fileExists {
+                                Button("显示") {
+                                    runner.revealInFinder(script)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            Button("移除", role: .destructive) {
+                                runner.removeScript(script)
+                            }
+                            .controlSize(.small)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+
+            Section("列表管理") {
+                Button("清空自定义脚本列表", role: .destructive) {
+                    runner.clearScripts()
+                }
+                .disabled(runner.userScripts.isEmpty)
+                Text("仅从助手列表中移除自定义记录，不影响自带脚本，也不会删除磁盘上的本地脚本文件。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .padding(20)
     }
 }

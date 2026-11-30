@@ -9,6 +9,9 @@ final class AssistantStore: ObservableObject {
     @Published var query = "" {
         didSet {
             selectedIndex = 0
+            if query != oldValue, isScriptsToolActive, scripts.hasLogSession {
+                scripts.clearLogs()
+            }
             scheduleTranslation()
             // Let SwiftUI apply the new query and result hierarchy first. If the
             // window is resized in the same update pass, the search field can
@@ -19,7 +22,8 @@ final class AssistantStore: ObservableObject {
                 LauncherPanelController.shared.updateLayout(
                     for: query,
                     hasResults: hasResultPanel,
-                    isClipboardActive: isClipboardToolActive
+                    isClipboardActive: isClipboardToolActive,
+                    isScriptsActive: isScriptsToolActive
                 )
             }
         }
@@ -40,6 +44,7 @@ final class AssistantStore: ObservableObject {
     @Published var copiedCalculation: String?
     private var copyFeedbackTask: Task<Void, Never>?
     var clipboard: ClipboardMonitor
+    var scripts: ScriptRunner
     @AppStorage("launchAtLogin") var launchAtLogin = false { didSet { updateLaunchAtLogin() } }
     @Published var launcherShortcut: ShortcutDefinition { didSet { saveShortcutSettings() } }
     @Published var customShortcuts: [ShortcutDefinition] { didSet { saveShortcutSettings() } }
@@ -51,16 +56,49 @@ final class AssistantStore: ObservableObject {
     private let toolKey = "customTools"
     private let launcherShortcutKey = "launcherShortcut"
     private let customShortcutsKey = "customShortcuts"
+    private let scriptsShortcutSeededKey = "didSeedDefaultScriptsShortcut"
     private var shortcutsEnabled = false
 
-    init(dictionaryURL: URL? = nil, registerShortcuts: Bool = true, clipboard: ClipboardMonitor? = nil) {
+    init(
+        dictionaryURL: URL? = nil,
+        registerShortcuts: Bool = true,
+        clipboard: ClipboardMonitor? = nil,
+        scripts: ScriptRunner? = nil
+    ) {
         translator = Translator(databaseURL: dictionaryURL)
         self.clipboard = clipboard ?? ClipboardMonitor()
+        self.scripts = scripts ?? ScriptRunner()
         customTools = (try? JSONDecoder().decode([AssistantTool].self, from: UserDefaults.standard.data(forKey: "customTools") ?? Data())) ?? []
         launcherShortcut = (try? JSONDecoder().decode(ShortcutDefinition.self, from: UserDefaults.standard.data(forKey: launcherShortcutKey) ?? Data())) ?? .defaultLauncher
         let migratedQuickCommand = UserDefaults.standard.string(forKey: "quickCommand") ?? "translate"
-        customShortcuts = (try? JSONDecoder().decode([ShortcutDefinition].self, from: UserDefaults.standard.data(forKey: customShortcutsKey) ?? Data()))
-            ?? [.init(keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(cmdKey | shiftKey), prefill: migratedQuickCommand)]
+        let savedCustomShortcuts = try? JSONDecoder().decode([ShortcutDefinition].self, from: UserDefaults.standard.data(forKey: customShortcutsKey) ?? Data())
+        var initialCustomShortcuts = savedCustomShortcuts ?? [
+            .init(keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(cmdKey | shiftKey), prefill: migratedQuickCommand),
+            .defaultScripts
+        ]
+        var seededScriptsShortcut = false
+        if savedCustomShortcuts != nil, !UserDefaults.standard.bool(forKey: scriptsShortcutSeededKey) {
+            let hasScriptsPrefill = initialCustomShortcuts.contains {
+                $0.prefill.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "scripts"
+            }
+            let hasSameHotkey = initialCustomShortcuts.contains {
+                $0.keyCode == ShortcutDefinition.defaultScripts.keyCode &&
+                    $0.modifiers == ShortcutDefinition.defaultScripts.modifiers
+            }
+            if !hasScriptsPrefill && !hasSameHotkey {
+                initialCustomShortcuts.append(.defaultScripts)
+                seededScriptsShortcut = true
+            }
+        }
+        customShortcuts = initialCustomShortcuts
+        if registerShortcuts {
+            if !UserDefaults.standard.bool(forKey: scriptsShortcutSeededKey) {
+                UserDefaults.standard.set(true, forKey: scriptsShortcutSeededKey)
+            }
+            if seededScriptsShortcut {
+                UserDefaults.standard.set(try? JSONEncoder().encode(customShortcuts), forKey: customShortcutsKey)
+            }
+        }
         shortcutError = nil
         apps = launcher.discoverApps()
         shortcut.onPress = { [weak self] id in Task { @MainActor in self?.handleShortcut(id) } }
@@ -91,7 +129,11 @@ final class AssistantStore: ObservableObject {
 
     var isClipboardToolActive: Bool { activeTool?.kind == .clipboard }
 
+    var isScriptsToolActive: Bool { activeTool?.kind == .scripts }
+
     var clipboardSearchQuery: String? { isClipboardToolActive ? activeToolArgument : nil }
+
+    var scriptsSearchQuery: String? { isScriptsToolActive ? activeToolArgument : nil }
 
     var filteredClipboardEntries: [ClipboardEntry] {
         guard let query = clipboardSearchQuery?.trimmingCharacters(in: .whitespacesAndNewlines), !query.isEmpty else {
@@ -100,8 +142,14 @@ final class AssistantStore: ObservableObject {
         return clipboard.entries.filter { $0.content.matches(query) }
     }
 
+    var filteredScripts: [LocalScript] {
+        scripts.matchingScripts(for: scriptsSearchQuery)
+    }
+
     var searchPlaceholder: String {
-        isClipboardToolActive ? "筛选剪贴板历史" : "搜索"
+        if isClipboardToolActive { return "筛选剪贴板历史" }
+        if isScriptsToolActive { return "输入脚本文件名执行" }
+        return "搜索"
     }
 
     var translationQuery: String? {
@@ -109,7 +157,7 @@ final class AssistantStore: ObservableObject {
         return activeToolArgument?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    var hasResultPanel: Bool { translationQuery != nil || isClipboardToolActive || !results.isEmpty }
+    var hasResultPanel: Bool { translationQuery != nil || isClipboardToolActive || isScriptsToolActive || !results.isEmpty }
 
     private func scheduleTranslation() {
         translationTask?.cancel()
@@ -154,7 +202,7 @@ final class AssistantStore: ObservableObject {
     }
 
     var results: [AssistantItem] {
-        if translationQuery != nil || isClipboardToolActive { return [] }
+        if translationQuery != nil || isClipboardToolActive || isScriptsToolActive { return [] }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if let calculation = Calculator.evaluate(text) { return [.calculation(calculation)] }
         if text.isEmpty { return [] }
@@ -248,9 +296,11 @@ final class AssistantStore: ObservableObject {
     }
 
     func moveSelection(by offset: Int) {
+        if isScriptsToolActive && scripts.hasLogSession { return }
         let count: Int
         if translationQuery != nil { count = translationLookup?.entries.count ?? 0 }
         else if isClipboardToolActive { count = filteredClipboardEntries.count }
+        else if isScriptsToolActive { count = filteredScripts.count }
         else { count = results.count }
         guard count > 0 else { return }
         selectedIndex = min(max(selectedIndex + offset, 0), count - 1)
@@ -259,10 +309,41 @@ final class AssistantStore: ObservableObject {
     func executeSelection() {
         if isClipboardToolActive, let entry = filteredClipboardEntries[safe: selectedIndex] {
             copyClipboard(entry)
+        } else if isScriptsToolActive {
+            if scripts.hasLogSession {
+                if !scripts.runState.isRunning, let active = scripts.activeScript {
+                    runScript(active)
+                }
+            } else if let script = filteredScripts[safe: selectedIndex] {
+                runScript(script)
+            } else if scripts.scripts.isEmpty {
+                pickScriptFiles()
+            }
         } else if let lookup = translationLookup, lookup.entries[safe: selectedIndex] != nil {
             confirmTranslationSuggestion(lookup)
         } else {
             execute(results[safe: selectedIndex])
+        }
+    }
+
+    func runScript(_ script: LocalScript) {
+        scripts.run(script)
+    }
+
+    func closeScriptOutput() {
+        scripts.clearLogs()
+        if let tool = activeTool, tool.kind == .scripts {
+            let base = tool.command + " "
+            if query != base {
+                query = base
+            }
+        }
+        focusRequest = UUID()
+    }
+
+    func pickScriptFiles() {
+        LauncherPanelController.shared.performWithAuxiliaryModal(store: self) {
+            self.scripts.pickScriptsFromPanel()
         }
     }
 
@@ -306,7 +387,9 @@ final class AssistantStore: ObservableObject {
     }
 
     func cancelCurrentStep() {
-        if let tool = activeTool, let argument = activeToolArgument, !argument.isEmpty {
+        if isScriptsToolActive && scripts.hasLogSession {
+            closeScriptOutput()
+        } else if let tool = activeTool, let argument = activeToolArgument, !argument.isEmpty {
             query = tool.command + " "
         } else if activeTool != nil {
             query = ""
@@ -320,6 +403,10 @@ final class AssistantStore: ObservableObject {
     }
 
     func dismissLauncher() {
+        if isScriptsToolActive && scripts.hasLogSession {
+            closeScriptOutput()
+            return
+        }
         LauncherPanelController.shared.hidePreservingState()
         LauncherPanelController.shared.restorePreviousApplication()
     }
@@ -327,6 +414,9 @@ final class AssistantStore: ObservableObject {
     /// When a plugin badge owns the command prefix, a backspace on an empty
     /// argument should still let the user leave that plugin naturally.
     func removeEmptyToolPrefix() -> Bool {
+        if isScriptsToolActive && scripts.hasLogSession {
+            return true
+        }
         guard activeTool != nil, activeToolArgument?.isEmpty != false else { return false }
         query = ""
         return true
@@ -342,6 +432,11 @@ final class AssistantStore: ObservableObject {
             // Keep the command active so the history panel is presented even
             // when the user confirms the bare `clipboard` command.
             query = tool.command + " "
+        case .scripts:
+            query = tool.command + " " + argument
+            if !argument.isEmpty, let script = scripts.matchingScripts(for: argument).first {
+                runScript(script)
+            }
         }
     }
 
@@ -353,6 +448,7 @@ final class AssistantStore: ObservableObject {
         case .translate: symbol = "character.bubble"
         case .json: symbol = "curlybraces"
         case .clipboard: symbol = "clipboard"
+        case .scripts: symbol = "terminal"
         }
         customTools.append(.init(id: UUID().uuidString, title: title.isEmpty ? trimmed : title, command: trimmed, hint: "\(trimmed) + 空格", symbol: symbol, kind: kind))
     }

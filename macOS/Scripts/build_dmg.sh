@@ -8,10 +8,10 @@ script_dir="${0:A:h}"
 project_root="${script_dir:h:h}"
 macos_dir="${project_root}/macOS"
 output_dir="${project_root}/dist"
-derived_data="${output_dir}/DerivedData"
+staging_dir="$(mktemp -d /private/tmp/personal-assistant-dmg.XXXXXX)"
+derived_data="${staging_dir}/DerivedData"
 app_path="${derived_data}/Build/Products/Release/PAS.app"
 dmg_path="${output_dir}/PAS.dmg"
-staging_dir="$(mktemp -d /private/tmp/personal-assistant-dmg.XXXXXX)"
 
 cleanup() {
   rm -rf "${staging_dir}"

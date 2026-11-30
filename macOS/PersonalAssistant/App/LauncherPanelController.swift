@@ -40,6 +40,7 @@ final class LauncherPanelController {
     private var activationObserver: NSObjectProtocol?
     private var deactivationObserver: NSObjectProtocol?
     private var isPreparingPresentation = false
+    private var isPresentingAuxiliaryModal = false
     private var previousApplication: NSRunningApplication?
     private var previousWindow: AXUIElement?
     private var previousInput: AXUIElement?
@@ -243,7 +244,7 @@ final class LauncherPanelController {
                 // the next main-loop turn before hiding the panel.
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        guard let self, !NSApp.isActive, self.wantsPresentation else { return }
+                        guard let self, !NSApp.isActive, self.wantsPresentation, !self.isPresentingAuxiliaryModal else { return }
                         // Clicking or switching to another app hides the visual panel
                         // only. The store remains untouched for a later Cmd+Space.
                         self.hidePreservingState()
@@ -279,7 +280,8 @@ final class LauncherPanelController {
         isHiding = false
         isPreparingPresentation = false
         updateLayout(for: store.query, hasResults: store.hasResultPanel,
-                     isClipboardActive: store.isClipboardToolActive, animate: false)
+                     isClipboardActive: store.isClipboardToolActive,
+                     isScriptsActive: store.isScriptsToolActive, animate: false)
         position(panel, on: activeScreen())
         // The hosting view lays itself out as part of the next display pass.
         // Do not force a subtree layout here: SwiftUI may already be laying it out.
@@ -293,7 +295,8 @@ final class LauncherPanelController {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.presentationRevision == revision, self.wantsPresentation else { return }
             self.updateLayout(for: store.query, hasResults: store.hasResultPanel,
-                              isClipboardActive: store.isClipboardToolActive, animate: false)
+                              isClipboardActive: store.isClipboardToolActive,
+                              isScriptsActive: store.isScriptsToolActive, animate: false)
             panel.contentView?.displayIfNeeded()
             // The first presentation can happen before SwiftUI has installed
             // the TextField as a responder. Request focus after that pass.
@@ -349,12 +352,39 @@ final class LauncherPanelController {
         panel?.alphaValue = 1
     }
 
-    func updateLayout(for query: String, hasResults: Bool, isClipboardActive: Bool = false, animate: Bool = true) {
+    func performWithAuxiliaryModal(store: AssistantStore, _ action: () -> Void) {
+        let wasPresented = isPresented
+        isPresentingAuxiliaryModal = true
+        action()
+        isPresentingAuxiliaryModal = false
+        if wasPresented, let panel {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            store.focusRequest = UUID()
+            focusSearchField(in: panel)
+        }
+    }
+
+    func updateLayout(
+        for query: String,
+        hasResults: Bool,
+        isClipboardActive: Bool = false,
+        isScriptsActive: Bool = false,
+        animate: Bool = true
+    ) {
         guard let panel, !isPreparingPresentation else { return }
         let expanded = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasResults
-        // Clipboard rows carry multi-line previews, so a regular results panel
-        // only exposes a few entries. Give that tool a dedicated taller view.
-        let targetSize = NSSize(width: 656, height: isClipboardActive ? 560 : (expanded ? 360 : 80))
+        // Clipboard rows carry multi-line previews and Scripts displays live logs,
+        // so both tools receive a dedicated taller view.
+        let targetHeight: CGFloat
+        if isScriptsActive {
+            targetHeight = 580
+        } else if isClipboardActive {
+            targetHeight = 560
+        } else {
+            targetHeight = expanded ? 360 : 80
+        }
+        let targetSize = NSSize(width: 656, height: targetHeight)
         guard panel.frame.size != targetSize else { return }
         let top = panel.frame.maxY
         let targetFrame = NSRect(x: panel.frame.minX, y: top - targetSize.height, width: targetSize.width, height: targetSize.height)
