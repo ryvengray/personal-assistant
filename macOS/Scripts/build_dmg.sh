@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Build a local-installable macOS disk image.
+# Build a local-installable macOS disk image (Universal: arm64 + x86_64 by default).
 # Signs PAS.app with the configured local Apple Development / Developer ID
 # identity when available so macOS Accessibility (TCC) permissions persist
 # across rebuilds instead of breaking on every new ad-hoc cdhash.
@@ -10,6 +10,7 @@ script_dir="${0:A:h}"
 project_root="${script_dir:h:h}"
 macos_dir="${project_root}/macOS"
 output_dir="${project_root}/dist"
+target_archs="${TARGET_ARCHS:-arm64 x86_64}"
 staging_dir="$(mktemp -d /private/tmp/personal-assistant-dmg.XXXXXX)"
 derived_data="${staging_dir}/DerivedData"
 app_path="${derived_data}/Build/Products/Release/PAS.app"
@@ -53,14 +54,27 @@ xcodebuild \
   -project "${macos_dir}/PersonalAssistant.xcodeproj" \
   -scheme PersonalAssistant \
   -configuration Release \
+  -destination 'generic/platform=macOS' \
   -derivedDataPath "${derived_data}" \
   "${xcode_spm_args[@]}" \
+  ARCHS="${target_archs}" \
+  ONLY_ACTIVE_ARCH=NO \
   build "${xcode_sign_args[@]}"
 
 if [[ ! -d "${app_path}" ]]; then
   print -u2 "构建完成但未找到 PAS.app。"
   exit 1
 fi
+
+app_binary="${app_path}/Contents/MacOS/PAS"
+built_archs="$(lipo -archs "${app_binary}")"
+print "已构建架构：${built_archs}"
+for req_arch in ${=target_archs}; do
+  if [[ " ${built_archs} " != *" ${req_arch} "* ]]; then
+    print -u2 "错误：PAS 二进制缺少目标架构 ${req_arch}（实际：${built_archs}）。"
+    exit 1
+  fi
+done
 
 if [[ -n "${SIGN_IDENTITY:-}" || -n "${valid_identities}" ]]; then
   codesign --verify --deep --strict "${app_path}"
