@@ -354,7 +354,10 @@ final class AssistantStore: ObservableObject {
             break
         case .accessibilityPermissionRequired:
             shouldOpenAccessibilitySettings = true
-            error = "内容已复制。要自动粘贴，请在“系统设置 → 隐私与安全性 → 辅助功能”中允许 Personal Assistant，然后重新选择该条目。"
+            let appName = (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? "PAS"
+            error = "内容已复制。要自动粘贴，请在“系统设置 → 隐私与安全性 → 辅助功能”中允许 \(appName)（若列表里已开启，请先点减号移除后再重新添加），然后重新选择该条目。"
             return
         case .noPreviousApplication:
             shouldOpenAccessibilitySettings = false

@@ -1,6 +1,8 @@
 #!/bin/zsh
 # Build a local-installable macOS disk image.
-# This creates an unsigned, non-notarized DMG for the current machine.
+# Signs PAS.app with the configured local Apple Development / Developer ID
+# identity when available so macOS Accessibility (TCC) permissions persist
+# across rebuilds instead of breaking on every new ad-hoc cdhash.
 
 set -euo pipefail
 
@@ -26,16 +28,44 @@ fi
 mkdir -p "${output_dir}"
 rm -f "${dmg_path}"
 
+# Detect whether a usable code-signing identity exists in the keychain.
+# Unsigned / ad-hoc builds bind TCC Accessibility permission to a per-build
+# cdhash, causing macOS to reject auto-paste after every DMG update.
+valid_identities="$(security find-identity -v -p codesigning 2>/dev/null | grep -v 'CSSMERR_TP_CERT_REVOKED' | grep -E '^\s*[0-9]+\)' || true)"
+
+xcode_sign_args=()
+if [[ -n "${SIGN_IDENTITY:-}" ]]; then
+  xcode_sign_args+=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="${SIGN_IDENTITY}")
+elif [[ -n "${valid_identities}" ]]; then
+  # Let Xcode Automatic signing use the project's DEVELOPMENT_TEAM + Apple Development identity.
+  xcode_sign_args+=()
+else
+  print -u2 "警告：未检测到可用的代码签名证书，将构建未签名版本（每次更新安装后都需要重新在“辅助功能”中移除并重新添加 PAS）。"
+  xcode_sign_args+=(CODE_SIGNING_ALLOWED=NO)
+fi
+
 xcodebuild \
   -project "${macos_dir}/PersonalAssistant.xcodeproj" \
   -scheme PersonalAssistant \
   -configuration Release \
   -derivedDataPath "${derived_data}" \
-  build CODE_SIGNING_ALLOWED=NO
+  build "${xcode_sign_args[@]}"
 
 if [[ ! -d "${app_path}" ]]; then
-  print -u2 "构建完成但未找到 PersonalAssistant.app。"
+  print -u2 "构建完成但未找到 PAS.app。"
   exit 1
+fi
+
+if [[ -n "${SIGN_IDENTITY:-}" || -n "${valid_identities}" ]]; then
+  codesign --verify --deep --strict "${app_path}"
+  sig_info="$(codesign -dvv -r- "${app_path}" 2>&1)"
+  if print -r -- "${sig_info}" | grep -q 'Signature=adhoc'; then
+    print -u2 "错误：PAS.app 仍为 ad-hoc 签名，辅助功能权限会在下次更新时失效。"
+    print -u2 "${sig_info}"
+    exit 1
+  fi
+  print "代码签名校验通过："
+  print -r -- "${sig_info}" | grep -E '^(Authority=|TeamIdentifier=|Identifier=|# designated)'
 fi
 
 mkdir -p "${staging_dir}/Personal Assistant"
