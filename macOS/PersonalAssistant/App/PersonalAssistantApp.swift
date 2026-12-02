@@ -3,12 +3,15 @@ import SwiftUI
 @main
 struct PersonalAssistantApp: App {
     @StateObject private var assistant = AssistantStore()
+    @StateObject private var updater = AppUpdater()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
         MenuBarExtra("Personal Assistant", systemImage: "sparkles") {
             Button("打开助手  ⌘Space") { assistant.showLauncher() }
             Divider()
+            Button("检查更新…") { updater.checkForUpdates() }
+                .disabled(!updater.canCheckForUpdates)
             SettingsLink {
                 Text("设置…")
             }
@@ -18,7 +21,10 @@ struct PersonalAssistantApp: App {
         .menuBarExtraStyle(.menu)
 
         Settings {
-            SettingsView().environmentObject(assistant).preferredColorScheme(.dark)
+            SettingsView()
+                .environmentObject(assistant)
+                .environmentObject(updater)
+                .preferredColorScheme(.dark)
         }
     }
 }

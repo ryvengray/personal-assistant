@@ -29,6 +29,13 @@ struct ScriptsChecks {
         let errLine = ANSILogParser.makeLogLine(rawLine: "something failed on stderr", stream: .stderr, state: &plainState)
         precondition(errLine.level == .error, "stderr must always be error level")
 
+        // 2b. Command-line argument parsing & formatting
+        precondition(ScriptArgumentParser.tokenize("deploy --env prod") == ["deploy", "--env", "prod"])
+        precondition(ScriptArgumentParser.tokenize("deploy -m \"hello world\" 'a b' foo\\ bar \"\"") == ["deploy", "-m", "hello world", "a b", "foo bar", ""])
+        precondition(ScriptArgumentParser.tokenize("deploy \"a\\\"b\\\\c\"") == ["deploy", "a\"b\\c"])
+        precondition(ScriptArgumentParser.tokenize("deploy \"unclosed arg") == ["deploy", "unclosed arg"])
+        precondition(ScriptArgumentParser.formatForDisplay(["--env", "hello world", ""]) == "--env \"hello world\" \"\"")
+
         // 3. Script storage, filename matching, and real-time execution
         let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("scripts-check-\(UUID().uuidString)", isDirectory: true)
@@ -167,6 +174,76 @@ struct ScriptsChecks {
         guard case .finished(_, _, _, _, let stopped) = runner.runState, stopped else {
             preconditionFailure("Stopped script did not report wasStopped == true")
         }
+
+        // Execute scripts with command-line arguments (non-executable, 2-part shebang, and executable)
+        let argsScript = tempDir.appendingPathComponent("echo_args.sh")
+        try """
+        #!/usr/bin/env bash
+        echo "COUNT=$#"
+        i=1
+        for arg in "$@"; do
+            echo "ARG${i}=[$arg]"
+            i=$((i + 1))
+        done
+        """.write(to: argsScript, atomically: true, encoding: .utf8)
+
+        let execArgsScript = tempDir.appendingPathComponent("exec_args.sh")
+        try """
+        #!/bin/bash
+        echo "EXEC_COUNT=$#"
+        echo "EXEC_1=[$1]"
+        echo "EXEC_2=[$2]"
+        """.write(to: execArgsScript, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execArgsScript.path)
+
+        runner.addScripts(urls: [argsScript, execArgsScript])
+
+        store.query = "scripts echo_args --env prod \"hello world\" 'a b' foo\\ bar"
+        precondition(store.filteredScripts.first?.fileName == "echo_args.sh", "Script should match first token even when arguments follow")
+        precondition(store.scriptArguments == ["--env", "prod", "hello world", "a b", "foo bar"], "Parsed arguments mismatch: \(store.scriptArguments)")
+
+        store.executeSelection()
+        let argsDeadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < argsDeadline {
+            if case .finished = runner.runState { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        guard case .finished(_, _, let argsExitCode, _, false) = runner.runState, argsExitCode == 0 else {
+            preconditionFailure("echo_args.sh failed to finish cleanly")
+        }
+        precondition(runner.activeArguments == ["--env", "prod", "hello world", "a b", "foo bar"])
+        precondition(runner.logs.contains(where: { $0.plainText.contains("COUNT=5") }), "Expected COUNT=5")
+        precondition(runner.logs.contains(where: { $0.plainText.contains("ARG1=[--env]") }))
+        precondition(runner.logs.contains(where: { $0.plainText.contains("ARG2=[prod]") }))
+        precondition(runner.logs.contains(where: { $0.plainText.contains("ARG3=[hello world]") }))
+        precondition(runner.logs.contains(where: { $0.plainText.contains("ARG4=[a b]") }))
+        precondition(runner.logs.contains(where: { $0.plainText.contains("ARG5=[foo bar]") }))
+
+        // Re-running from log view via Enter must preserve activeArguments
+        store.executeSelection()
+        let rerunDeadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < rerunDeadline {
+            if case .finished = runner.runState { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        precondition(runner.logs.contains(where: { $0.plainText.contains("ARG3=[hello world]") }), "Rerun should preserve arguments")
+
+        // Verify executable script path with arguments
+        store.dismissLauncher()
+        store.query = "scripts exec_args.sh \"first arg\" --flag"
+        store.executeSelection()
+        let execDeadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < execDeadline {
+            if case .finished = runner.runState { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        guard case .finished(_, _, let execCode, _, false) = runner.runState, execCode == 0 else {
+            preconditionFailure("exec_args.sh failed to finish cleanly")
+        }
+        precondition(runner.logs.contains(where: { $0.plainText.contains("EXEC_COUNT=2") }))
+        precondition(runner.logs.contains(where: { $0.plainText.contains("EXEC_1=[first arg]") }))
+        precondition(runner.logs.contains(where: { $0.plainText.contains("EXEC_2=[--flag]") }))
+        store.dismissLauncher()
 
         // Execute built-in scripts to verify syntax, BSD macOS command compatibility, and clean exit
         for name in ["ip", "ports", "sysinfo", "topcpu", "devcheck"] {

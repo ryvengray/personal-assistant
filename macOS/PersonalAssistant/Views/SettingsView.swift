@@ -33,6 +33,7 @@ struct SettingsView: View {
     }
 
     @EnvironmentObject private var assistant: AssistantStore
+    @EnvironmentObject private var updater: AppUpdater
     @State private var selection: Destination = .general
     @State private var command = ""
     @State private var title = ""
@@ -78,6 +79,20 @@ struct SettingsView: View {
                 Toggle("登录时自动启动", isOn: $assistant.launchAtLogin)
                 Text("全局快捷键会在应用运行时生效；若与系统或其他应用重复，系统可能不会交给助手。")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("软件更新") {
+                HStack {
+                    Text("当前版本")
+                    Spacer()
+                    Text(updater.currentVersionDisplay)
+                        .foregroundStyle(.secondary)
+                        .monospaced()
+                }
+                Toggle("自动检查更新", isOn: $updater.automaticallyChecksForUpdates)
+                Button("立即检查更新…") {
+                    updater.checkForUpdates()
+                }
+                .disabled(!updater.canCheckForUpdates)
             }
             Section("快捷键") {
                 shortcutRow(title: "打开/隐藏助手", shortcut: assistant.launcherShortcut,

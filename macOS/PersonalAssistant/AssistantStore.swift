@@ -142,13 +142,25 @@ final class AssistantStore: ObservableObject {
         return clipboard.entries.filter { $0.content.matches(query) }
     }
 
+    private var resolvedScriptsInput: (matches: [LocalScript], scriptQuery: String, arguments: [String]) {
+        scripts.resolveInput(scriptsSearchQuery)
+    }
+
     var filteredScripts: [LocalScript] {
-        scripts.matchingScripts(for: scriptsSearchQuery)
+        resolvedScriptsInput.matches
+    }
+
+    var scriptMatchQuery: String {
+        resolvedScriptsInput.scriptQuery
+    }
+
+    var scriptArguments: [String] {
+        resolvedScriptsInput.arguments
     }
 
     var searchPlaceholder: String {
         if isClipboardToolActive { return "筛选剪贴板历史" }
-        if isScriptsToolActive { return "输入脚本文件名执行" }
+        if isScriptsToolActive { return "输入脚本名，空格后可附加参数" }
         return "搜索"
     }
 
@@ -312,10 +324,10 @@ final class AssistantStore: ObservableObject {
         } else if isScriptsToolActive {
             if scripts.hasLogSession {
                 if !scripts.runState.isRunning, let active = scripts.activeScript {
-                    runScript(active)
+                    runScript(active, arguments: scripts.activeArguments)
                 }
             } else if let script = filteredScripts[safe: selectedIndex] {
-                runScript(script)
+                runScript(script, arguments: scriptArguments)
             } else if scripts.scripts.isEmpty {
                 pickScriptFiles()
             }
@@ -326,8 +338,8 @@ final class AssistantStore: ObservableObject {
         }
     }
 
-    func runScript(_ script: LocalScript) {
-        scripts.run(script)
+    func runScript(_ script: LocalScript, arguments: [String]? = nil) {
+        scripts.run(script, arguments: arguments ?? scriptArguments)
     }
 
     func closeScriptOutput() {
@@ -437,8 +449,9 @@ final class AssistantStore: ObservableObject {
             query = tool.command + " "
         case .scripts:
             query = tool.command + " " + argument
-            if !argument.isEmpty, let script = scripts.matchingScripts(for: argument).first {
-                runScript(script)
+            let resolved = scripts.resolveInput(argument)
+            if !resolved.scriptQuery.isEmpty, let script = resolved.matches.first {
+                runScript(script, arguments: resolved.arguments)
             }
         }
     }

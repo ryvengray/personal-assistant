@@ -476,21 +476,133 @@ enum ANSILogParser {
     }
 }
 
+enum ScriptArgumentParser {
+    struct ParsedCommand: Equatable {
+        let scriptQuery: String
+        let arguments: [String]
+    }
+
+    static func parseCommand(_ input: String?) -> ParsedCommand {
+        guard let input else { return ParsedCommand(scriptQuery: "", arguments: []) }
+        let tokens = tokenize(input)
+        guard let first = tokens.first else {
+            return ParsedCommand(scriptQuery: "", arguments: [])
+        }
+        return ParsedCommand(scriptQuery: first, arguments: Array(tokens.dropFirst()))
+    }
+
+    /// Splits a command-line string into shell-style arguments, supporting
+    /// single quotes, double quotes, and backslash escapes.
+    static func tokenize(_ input: String) -> [String] {
+        var tokens: [String] = []
+        var current = ""
+        var hasToken = false
+        var inSingleQuote = false
+        var inDoubleQuote = false
+        var isEscaping = false
+
+        for ch in input {
+            if isEscaping {
+                if inDoubleQuote {
+                    if ch == "\"" || ch == "\\" || ch == "$" || ch == "`" {
+                        current.append(ch)
+                    } else {
+                        current.append("\\")
+                        current.append(ch)
+                    }
+                } else {
+                    current.append(ch)
+                }
+                hasToken = true
+                isEscaping = false
+                continue
+            }
+
+            if inSingleQuote {
+                if ch == "'" {
+                    inSingleQuote = false
+                } else {
+                    current.append(ch)
+                }
+                hasToken = true
+                continue
+            }
+
+            if inDoubleQuote {
+                if ch == "\"" {
+                    inDoubleQuote = false
+                } else if ch == "\\" {
+                    isEscaping = true
+                } else {
+                    current.append(ch)
+                }
+                hasToken = true
+                continue
+            }
+
+            if ch == "\\" {
+                isEscaping = true
+                hasToken = true
+            } else if ch == "'" {
+                inSingleQuote = true
+                hasToken = true
+            } else if ch == "\"" {
+                inDoubleQuote = true
+                hasToken = true
+            } else if ch.isWhitespace {
+                if hasToken {
+                    tokens.append(current)
+                    current.removeAll(keepingCapacity: true)
+                    hasToken = false
+                }
+            } else {
+                current.append(ch)
+                hasToken = true
+            }
+        }
+
+        if isEscaping {
+            current.append("\\")
+            hasToken = true
+        }
+        if hasToken {
+            tokens.append(current)
+        }
+        return tokens
+    }
+
+    static func formatForDisplay(_ arguments: [String]) -> String {
+        arguments.map { arg in
+            if arg.isEmpty { return "\"\"" }
+            let needsQuotes = arg.contains { $0.isWhitespace || $0 == "\"" || $0 == "'" || $0 == "\\" }
+            guard needsQuotes else { return arg }
+            let escaped = arg
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            return "\"\(escaped)\""
+        }.joined(separator: " ")
+    }
+}
+
 struct ScriptLaunchSpec: Equatable {
     let executablePath: String
     let arguments: [String]
 
-    static func resolve(for script: LocalScript) -> ScriptLaunchSpec {
+    static func resolve(for script: LocalScript, arguments: [String] = []) -> ScriptLaunchSpec {
         if let source = script.builtInSource {
             return ScriptLaunchSpec(
                 executablePath: "/bin/zsh",
-                arguments: ["-l", "-c", "exec /bin/bash -c \"$1\" -- \"$2\"", "--", source, script.stem]
+                arguments: [
+                    "-l", "-c",
+                    "src=\"$1\"; name=\"$2\"; shift 2; exec /bin/bash -c \"$src\" \"$name\" \"$@\"",
+                    "--", source, script.stem
+                ] + arguments
             )
         }
-        return resolve(for: script.url)
+        return resolve(for: script.url, arguments: arguments)
     }
 
-    static func resolve(for url: URL) -> ScriptLaunchSpec {
+    static func resolve(for url: URL, arguments: [String] = []) -> ScriptLaunchSpec {
         let path = url.standardizedFileURL.path
         let shebangParts = readShebang(at: url)
         let isExecutable = FileManager.default.isExecutableFile(atPath: path)
@@ -499,7 +611,11 @@ struct ScriptLaunchSpec: Equatable {
         if isExecutable, shebangParts != nil || isBinaryFile(at: url) {
             return ScriptLaunchSpec(
                 executablePath: "/bin/zsh",
-                arguments: ["-l", "-c", "exec \"$1\"", "--", path]
+                arguments: [
+                    "-l", "-c",
+                    "script=\"$1\"; shift; exec \"$script\" \"$@\"",
+                    "--", path
+                ] + arguments
             )
         }
 
@@ -507,12 +623,20 @@ struct ScriptLaunchSpec: Equatable {
             if parts.count >= 2 {
                 return ScriptLaunchSpec(
                     executablePath: "/bin/zsh",
-                    arguments: ["-l", "-c", "exec \"$2\" \"$3\" \"$1\"", "--", path, interpreter, parts[1]]
+                    arguments: [
+                        "-l", "-c",
+                        "script=\"$1\"; interp=\"$2\"; arg=\"$3\"; shift 3; exec \"$interp\" \"$arg\" \"$script\" \"$@\"",
+                        "--", path, interpreter, parts[1]
+                    ] + arguments
                 )
             } else {
                 return ScriptLaunchSpec(
                     executablePath: "/bin/zsh",
-                    arguments: ["-l", "-c", "exec \"$2\" \"$1\"", "--", path, interpreter]
+                    arguments: [
+                        "-l", "-c",
+                        "script=\"$1\"; interp=\"$2\"; shift 2; exec \"$interp\" \"$script\" \"$@\"",
+                        "--", path, interpreter
+                    ] + arguments
                 )
             }
         }
@@ -529,7 +653,11 @@ struct ScriptLaunchSpec: Equatable {
 
         return ScriptLaunchSpec(
             executablePath: "/bin/zsh",
-            arguments: ["-l", "-c", "exec \"$2\" \"$1\"", "--", path, interpreter]
+            arguments: [
+                "-l", "-c",
+                "script=\"$1\"; interp=\"$2\"; shift 2; exec \"$interp\" \"$script\" \"$@\"",
+                "--", path, interpreter
+            ] + arguments
         )
     }
 
@@ -618,6 +746,7 @@ final class ScriptRunner: ObservableObject {
     @Published private(set) var pendingLine: ScriptLogLine?
     @Published private(set) var runState: ScriptRunState = .idle
     @Published private(set) var activeScript: LocalScript?
+    @Published private(set) var activeArguments: [String] = []
     @Published private(set) var copiedLogs = false
 
     private let persistenceURL: URL?
@@ -660,6 +789,26 @@ final class ScriptRunner: ObservableObject {
             if lhs.script.isBuiltIn != rhs.script.isBuiltIn { return !lhs.script.isBuiltIn }
             return lhs.script.displayTitle.localizedStandardCompare(rhs.script.displayTitle) == .orderedAscending
         }.map(\.script)
+    }
+
+    func resolveInput(_ rawQuery: String?) -> (matches: [LocalScript], scriptQuery: String, arguments: [String]) {
+        guard let rawQuery else { return (scripts, "", []) }
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return (scripts, "", []) }
+
+        let parsed = ScriptArgumentParser.parseCommand(trimmed)
+        let matches = matchingScripts(for: parsed.scriptQuery)
+        if !matches.isEmpty || parsed.arguments.isEmpty {
+            return (matches, parsed.scriptQuery, parsed.arguments)
+        }
+
+        // Fall back to matching the full input when the first token matched nothing
+        // (e.g. searching a multi-word description or unquoted filename containing spaces).
+        let fullMatches = matchingScripts(for: trimmed)
+        if !fullMatches.isEmpty {
+            return (fullMatches, trimmed, [])
+        }
+        return ([], parsed.scriptQuery, parsed.arguments)
     }
 
     @discardableResult
@@ -717,7 +866,7 @@ final class ScriptRunner: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([script.url])
     }
 
-    func run(_ script: LocalScript) {
+    func run(_ script: LocalScript, arguments: [String] = []) {
         stopInternal(emitSummary: false)
 
         let runID = UUID()
@@ -725,6 +874,7 @@ final class ScriptRunner: ObservableObject {
         currentRunID = runID
         wasStopped = false
         activeScript = script
+        activeArguments = arguments
         logs = []
         pendingLine = nil
         stdoutANSIState = ANSIStyleState()
@@ -732,9 +882,15 @@ final class ScriptRunner: ObservableObject {
         runState = .running(scriptID: script.id, scriptName: script.displayTitle, startedAt: startedAt)
 
         let commandMeta = script.isBuiltIn ? "内置脚本" : script.displayPath
+        let commandTitle: String
+        if arguments.isEmpty {
+            commandTitle = script.displayTitle
+        } else {
+            commandTitle = "\(script.displayTitle) \(ScriptArgumentParser.formatForDisplay(arguments))"
+        }
         appendLine(
             ANSILogParser.makeLogLine(
-                rawLine: "$ \(script.displayTitle)  ·  \(commandMeta)",
+                rawLine: "$ \(commandTitle)  ·  \(commandMeta)",
                 stream: .command,
                 state: &stdoutANSIState,
                 timestamp: startedAt
@@ -752,7 +908,7 @@ final class ScriptRunner: ObservableObject {
             return
         }
 
-        let spec = ScriptLaunchSpec.resolve(for: script)
+        let spec = ScriptLaunchSpec.resolve(for: script, arguments: arguments)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: spec.executablePath)
         process.arguments = spec.arguments
@@ -858,6 +1014,7 @@ final class ScriptRunner: ObservableObject {
         logs = []
         pendingLine = nil
         activeScript = nil
+        activeArguments = []
         runState = .idle
     }
 

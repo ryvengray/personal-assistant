@@ -44,11 +44,17 @@ else
   xcode_sign_args+=(CODE_SIGNING_ALLOWED=NO)
 fi
 
+xcode_spm_args=()
+if [[ -n "${SPM_CACHE_DIR:-}" ]]; then
+  xcode_spm_args+=(-clonedSourcePackagesDirPath "${SPM_CACHE_DIR}")
+fi
+
 xcodebuild \
   -project "${macos_dir}/PersonalAssistant.xcodeproj" \
   -scheme PersonalAssistant \
   -configuration Release \
   -derivedDataPath "${derived_data}" \
+  "${xcode_spm_args[@]}" \
   build "${xcode_sign_args[@]}"
 
 if [[ ! -d "${app_path}" ]]; then

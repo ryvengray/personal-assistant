@@ -39,6 +39,15 @@ struct ScriptsView: View {
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
+            if !assistant.scriptArguments.isEmpty {
+                Text("参数: \(ScriptArgumentParser.formatForDisplay(assistant.scriptArguments))")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color(red: 0.56, green: 0.84, blue: 1.0))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 7).padding(.vertical, 2.5)
+                    .background(Color(red: 0.36, green: 0.74, blue: 1.0).opacity(0.14), in: Capsule())
+            }
             Spacer()
             Button {
                 assistant.pickScriptFiles()
@@ -96,10 +105,13 @@ struct ScriptsView: View {
     @ViewBuilder
     private func scriptListSection(_ matchedScripts: [LocalScript]) -> some View {
         if matchedScripts.isEmpty {
+            let displayQuery = assistant.scriptMatchQuery.isEmpty
+                ? (assistant.scriptsSearchQuery?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+                : assistant.scriptMatchQuery
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.tertiary)
-                Text("没有匹配“\(assistant.scriptsSearchQuery?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")”的脚本")
+                Text("没有匹配“\(displayQuery)”的脚本")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -112,6 +124,7 @@ struct ScriptsView: View {
             .padding(.vertical, 40)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         } else {
+            let hasArgs = !assistant.scriptArguments.isEmpty
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 4) {
@@ -124,6 +137,7 @@ struct ScriptsView: View {
                                     script: script,
                                     selected: index == assistant.selectedIndex,
                                     isRunning: isScriptRunning(script),
+                                    hasArguments: hasArgs,
                                     compact: false
                                 )
                             }
@@ -193,6 +207,13 @@ struct ScriptsView: View {
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.primary.opacity(0.92))
                     .lineLimit(1)
+                if !runner.activeArguments.isEmpty {
+                    Text(ScriptArgumentParser.formatForDisplay(runner.activeArguments))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
             statusBadge
             Text("\(runner.logs.count) 行")
@@ -213,7 +234,7 @@ struct ScriptsView: View {
                 .buttonStyle(.plain)
             } else if let activeScript = runner.activeScript {
                 Button {
-                    runner.run(activeScript)
+                    runner.run(activeScript, arguments: runner.activeArguments)
                 } label: {
                     Label("重跑", systemImage: "arrow.clockwise")
                         .font(.system(size: 11, weight: .medium))
@@ -332,6 +353,7 @@ private struct ScriptRow: View {
     let script: LocalScript
     let selected: Bool
     let isRunning: Bool
+    let hasArguments: Bool
     let compact: Bool
 
     var body: some View {
@@ -388,7 +410,7 @@ private struct ScriptRow: View {
             Spacer(minLength: 8)
 
             if selected {
-                Text("↵ 执行")
+                Text(hasArguments ? "↵ 带参执行" : "↵ 执行")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color(red: 0.56, green: 0.84, blue: 1.0))
                     .padding(.horizontal, 8).padding(.vertical, 3.5)
