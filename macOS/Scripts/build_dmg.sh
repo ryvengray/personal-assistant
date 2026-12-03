@@ -66,6 +66,11 @@ if [[ ! -d "${app_path}" ]]; then
   exit 1
 fi
 
+if ! otool -l "${app_path}/Contents/MacOS/PAS" | grep -q '@executable_path/../Frameworks'; then
+  print -u2 "错误：PAS 可执行文件缺少 @executable_path/../Frameworks rpath，运行时将无法加载 Sparkle.framework。"
+  exit 1
+fi
+
 app_binary="${app_path}/Contents/MacOS/PAS"
 built_archs="$(lipo -archs "${app_binary}")"
 print "已构建架构：${built_archs}"
