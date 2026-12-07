@@ -14,9 +14,11 @@ struct LauncherView: View {
         .background(Color.clear)
         .containerBackground(.clear, for: .window)
         .preferredColorScheme(.dark)
-        .onAppear { focused = true }
+        .onAppear { if !assistant.isWhiteboardToolActive { focused = true } }
         .onChange(of: assistant.focusRequest) {
-            focused = true
+            if !assistant.isWhiteboardToolActive {
+                focused = true
+            }
         }
         .onChange(of: assistant.query) { assistant.selectedIndex = 0 }
         .sheet(isPresented: Binding(get: { assistant.jsonToEdit != nil }, set: { if !$0 { assistant.jsonToEdit = nil } })) { JSONEditorView(text: assistant.jsonToEdit ?? "") }
@@ -75,6 +77,10 @@ struct LauncherView: View {
                     .transition(.identity)
             } else if assistant.isScriptsToolActive {
                 ScriptsView(runner: assistant.scripts)
+                    .modifier(LauncherPanelMaterial())
+                    .transition(.identity)
+            } else if assistant.isWhiteboardToolActive {
+                WhiteboardView(store: assistant.whiteboard)
                     .modifier(LauncherPanelMaterial())
                     .transition(.identity)
             } else if !assistant.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !assistant.results.isEmpty {

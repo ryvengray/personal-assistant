@@ -177,6 +177,12 @@ enum ScriptRunState: Equatable {
     }
 }
 
+struct DetectedProcess: Identifiable, Equatable {
+    let pid: String
+    let processName: String?
+    var id: String { pid }
+}
+
 struct ANSIStyleState: Equatable {
     var foreground: Color?
     var background: Color?
@@ -748,6 +754,8 @@ final class ScriptRunner: ObservableObject {
     @Published private(set) var activeScript: LocalScript?
     @Published private(set) var activeArguments: [String] = []
     @Published private(set) var copiedLogs = false
+    @Published private(set) var detectedProcesses: [DetectedProcess] = []
+    @Published private(set) var copiedPID: String?
 
     private let persistenceURL: URL?
     private let maxLogLines = 2000
@@ -759,6 +767,7 @@ final class ScriptRunner: ObservableObject {
     private var stdoutANSIState = ANSIStyleState()
     private var stderrANSIState = ANSIStyleState()
     private var copyFeedbackTask: Task<Void, Never>?
+    private var copyPIDFeedbackTask: Task<Void, Never>?
     private var killFallbackTask: Task<Void, Never>?
 
     init(persistenceURL: URL? = ScriptRunner.defaultPersistenceURL, includeBuiltInScripts: Bool = true) {
@@ -877,6 +886,8 @@ final class ScriptRunner: ObservableObject {
         activeArguments = arguments
         logs = []
         pendingLine = nil
+        detectedProcesses = []
+        copiedPID = nil
         stdoutANSIState = ANSIStyleState()
         stderrANSIState = ANSIStyleState()
         runState = .running(scriptID: script.id, scriptName: script.displayTitle, startedAt: startedAt)
@@ -1015,7 +1026,28 @@ final class ScriptRunner: ObservableObject {
         pendingLine = nil
         activeScript = nil
         activeArguments = []
+        detectedProcesses = []
+        copiedPID = nil
         runState = .idle
+    }
+
+    func copyPID(_ pid: String) {
+        let trimmed = pid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.setString(trimmed, forType: .string) else { return }
+        copyPIDFeedbackTask?.cancel()
+        copiedPID = trimmed
+        copyPIDFeedbackTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            self?.copiedPID = nil
+        }
+    }
+
+    func runKill(pid: String, force: Bool = false) {
+        guard let killScript = builtInScripts.first(where: { $0.stem == "kill" }) else { return }
+        let args = force ? ["-9", pid] : [pid]
+        run(killScript, arguments: args)
     }
 
     func copyLogs() {
@@ -1148,6 +1180,30 @@ final class ScriptRunner: ObservableObject {
         if logs.count > maxLogLines {
             logs.removeFirst(logs.count - maxLogLines)
         }
+        if line.stream == .stdout,
+           let detected = Self.extractProcess(from: line.plainText, scriptStem: activeScript?.stem),
+           !detectedProcesses.contains(where: { $0.pid == detected.pid }) {
+            detectedProcesses.append(detected)
+        }
+    }
+
+    static func extractProcess(from plainText: String, scriptStem: String?) -> DetectedProcess? {
+        guard let stem = scriptStem?.lowercased(), stem == "port" || stem == "ports" else { return nil }
+        let trimmed = plainText.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+        if stem == "port", tokens.count >= 4,
+           tokens[0].allSatisfy(\.isNumber),
+           let pidNum = Int(tokens[0]), pidNum > 1 {
+            return DetectedProcess(pid: tokens[0], processName: tokens[1])
+        }
+        if stem == "ports", tokens.count >= 3,
+           tokens[0].hasPrefix(":"),
+           tokens[1].allSatisfy(\.isNumber),
+           let pidNum = Int(tokens[1]), pidNum > 1 {
+            return DetectedProcess(pid: tokens[1], processName: tokens[2])
+        }
+        return nil
     }
 
     private func buildEnvironment() -> [String: String] {

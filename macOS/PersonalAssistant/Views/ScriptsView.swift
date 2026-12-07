@@ -172,6 +172,10 @@ struct ScriptsView: View {
             logToolbar
             Divider().overlay(Color.white.opacity(0.08))
             logScrollView
+            if !runner.detectedProcesses.isEmpty {
+                Divider().overlay(Color.white.opacity(0.08))
+                detectedProcessesBar
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(red: 0.052, green: 0.058, blue: 0.076), in: RoundedRectangle(cornerRadius: 16))
@@ -179,6 +183,77 @@ struct ScriptsView: View {
             RoundedRectangle(cornerRadius: 16)
                 .stroke(consoleBorderColor, lineWidth: 1)
         )
+    }
+
+    private var detectedProcessesBar: some View {
+        HStack(spacing: 8) {
+            Label("进程号", systemImage: "number.square")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(runner.detectedProcesses) { proc in
+                        let isCopied = runner.copiedPID == proc.pid
+                        HStack(spacing: 0) {
+                            Button {
+                                runner.copyPID(proc.pid)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                                        .font(.system(size: 10, weight: .semibold))
+                                    Text(isCopied ? "已复制 \(proc.pid)" : proc.pid)
+                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    if !isCopied, let name = proc.processName, !name.isEmpty {
+                                        Text(name)
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .foregroundStyle(isCopied ? Color(red: 0.39, green: 0.90, blue: 0.68) : Color(red: 0.56, green: 0.84, blue: 1.0))
+                                .padding(.leading, 8)
+                                .padding(.trailing, 7)
+                                .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.plain)
+                            .help("点击复制进程号 \(proc.pid)")
+
+                            Rectangle()
+                                .fill(Color.white.opacity(0.10))
+                                .frame(width: 1, height: 12)
+
+                            Button {
+                                runner.runKill(pid: proc.pid)
+                            } label: {
+                                Text("Kill")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color(red: 1.0, green: 0.56, blue: 0.54))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.plain)
+                            .help("结束进程 \(proc.pid)")
+                        }
+                        .background(
+                            (isCopied ? Color(red: 0.28, green: 0.85, blue: 0.62).opacity(0.15) : Color.white.opacity(0.06)),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(
+                                    isCopied ? Color(red: 0.36, green: 0.88, blue: 0.66).opacity(0.45) : Color.white.opacity(0.09),
+                                    lineWidth: 1
+                                )
+                        )
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color.white.opacity(0.025))
     }
 
     private var logToolbar: some View {

@@ -3,7 +3,9 @@ import Foundation
 enum BuiltInScripts {
     static let all: [LocalScript] = [
         ipScript,
+        portScript,
         portsScript,
+        killScript,
         sysinfoScript,
         topcpuScript,
         diskScript,
@@ -494,6 +496,212 @@ enum BuiltInScripts {
 
         echo ""
         echo "${C_GREEN}✓ 已检测到 ${INSTALLED} 项已安装的开发工具${C_RESET}"
+        """###
+    )
+
+    private static let portScript = LocalScript(
+        id: UUID(uuidString: "B1000000-0000-0000-0000-000000000007")!,
+        path: "/builtin/port.sh",
+        addedAt: Date(timeIntervalSince1970: 0),
+        isBuiltIn: true,
+        summary: "查看指定端口占用的进程与 PID（支持一键复制进程号），用法: port 3000",
+        keywords: ["port", "lsof", "pid", "listen", "端口", "进程", "占用", "端口号"],
+        builtInSource: ###"""
+        #!/bin/bash
+        set -u
+
+        C_RESET=$'\033[0m'
+        C_BOLD=$'\033[1m'
+        C_DIM=$'\033[2m'
+        C_RED=$'\033[31m'
+        C_GREEN=$'\033[32m'
+        C_YELLOW=$'\033[33m'
+        C_BLUE=$'\033[34m'
+        C_CYAN=$'\033[36m'
+
+        RAW_PORT="${1:-}"
+        PORT="${RAW_PORT#:}"
+
+        if [ -z "$PORT" ]; then
+            echo "${C_YELLOW}用法: port <端口号>${C_RESET}"
+            echo "  ${C_DIM}示例: scripts port 3000  或  scripts port :8080${C_RESET}"
+            exit 1
+        fi
+
+        if ! [[ "$PORT" =~ ^[0-9]+$ ]] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+            echo "${C_RED}✗ 无效的端口号: ${RAW_PORT}（请输入 1-65535 之间的数字）${C_RESET}"
+            exit 1
+        fi
+
+        echo "${C_BOLD}${C_CYAN}━━━ 端口 :${PORT} 占用进程 ━━━${C_RESET}"
+
+        ROWS=$(lsof -nP -i ":${PORT}" 2>/dev/null | awk 'NR>1 {
+            cmd=$1; pid=$2; user=$3; proto=$8;
+            name="";
+            for (i=9; i<=NF; i++) {
+                name = (name == "" ? $i : name " " $i);
+            }
+            key = pid "|" cmd "|" user "|" proto "|" name;
+            if (!seen[key]++) print pid "\t" cmd "\t" user "\t" proto "\t" name;
+        }' | sort -n -k1,1)
+
+        if [ -z "$ROWS" ]; then
+            echo "  ${C_DIM}当前没有检测到占用端口 :${PORT} 的进程${C_RESET}"
+            echo "  ${C_DIM}（若为其他用户或 root 启动的服务，可能需要更高权限查看）${C_RESET}"
+            exit 0
+        fi
+
+        printf "  ${C_DIM}%-8s %-18s %-10s %-6s %s${C_RESET}\n" "PID" "PROCESS" "USER" "PROTO" "ENDPOINT"
+        echo "  ${C_DIM}──────────────────────────────────────────────────────────────${C_RESET}"
+
+        PIDS=""
+        PID_COUNT=0
+        ROW_COUNT=0
+        while IFS=$'\t' read -r pid cmd user proto name; do
+            [ -z "$pid" ] && continue
+            ROW_COUNT=$((ROW_COUNT + 1))
+            printf "  ${C_BOLD}${C_BLUE}%-8s${C_RESET} ${C_GREEN}%-18s${C_RESET} ${C_DIM}%-10s %-6s${C_RESET} %s\n" \
+                "$pid" "${cmd:0:17}" "${user:0:9}" "$proto" "$name"
+            case ",${PIDS}," in
+                *",${pid},"*) ;;
+                *)
+                    PIDS="${PIDS:+${PIDS},}${pid}"
+                    PID_COUNT=$((PID_COUNT + 1))
+                    ;;
+            esac
+        done <<< "$ROWS"
+
+        echo ""
+        echo "${C_BOLD}${C_CYAN}━━━ 进程详情 ━━━${C_RESET}"
+        IFS=',' read -ra PID_ARR <<< "$PIDS"
+        for pid in "${PID_ARR[@]}"; do
+            cmd_line=$(ps -p "$pid" -o args= 2>/dev/null | sed 's/^[[:space:]]*//')
+            [ -z "$cmd_line" ] && cmd_line="(无法读取命令行)"
+            printf "  ${C_BOLD}${C_BLUE}PID %-7s${C_RESET} ${C_DIM}%s${C_RESET}\n" "$pid" "$cmd_line"
+        done
+
+        echo ""
+        echo "${C_GREEN}✓ 共发现 ${PID_COUNT} 个进程（${ROW_COUNT} 条连接）占用端口 :${PORT}  [PID: ${PIDS}]${C_RESET}"
+        """###
+    )
+
+    private static let killScript = LocalScript(
+        id: UUID(uuidString: "B1000000-0000-0000-0000-000000000008")!,
+        path: "/builtin/kill.sh",
+        addedAt: Date(timeIntervalSince1970: 0),
+        isBuiltIn: true,
+        summary: "按 PID 结束进程（支持多个 PID，加 -9 或 -f 强制结束），用法: kill 12345",
+        keywords: ["kill", "stop", "terminate", "pid", "结束", "杀掉", "进程", "关闭"],
+        builtInSource: ###"""
+        #!/bin/bash
+        set -u
+
+        C_RESET=$'\033[0m'
+        C_BOLD=$'\033[1m'
+        C_DIM=$'\033[2m'
+        C_RED=$'\033[31m'
+        C_GREEN=$'\033[32m'
+        C_YELLOW=$'\033[33m'
+        C_BLUE=$'\033[34m'
+        C_CYAN=$'\033[36m'
+
+        FORCE=0
+        PIDS=()
+
+        for arg in "$@"; do
+            case "$arg" in
+                -9|-f|--force|-KILL|KILL|SIGKILL)
+                    FORCE=1
+                    ;;
+                -h|--help)
+                    echo "${C_YELLOW}用法: kill [-9|-f] <PID> [PID2 ...]${C_RESET}"
+                    echo "  ${C_DIM}示例: scripts kill 12345  或  scripts kill -9 12345${C_RESET}"
+                    exit 0
+                    ;;
+                *)
+                    IFS=',' read -ra PARTS <<< "$arg"
+                    for part in "${PARTS[@]}"; do
+                        [ -n "$part" ] && PIDS+=("$part")
+                    done
+                    ;;
+            esac
+        done
+
+        if [ "${#PIDS[@]}" -eq 0 ]; then
+            echo "${C_YELLOW}用法: kill [-9|-f] <PID> [PID2 ...]${C_RESET}"
+            echo "  ${C_DIM}示例: scripts kill 12345  或  scripts kill -9 12345${C_RESET}"
+            echo "  ${C_DIM}提示: 默认发送 SIGTERM 温和结束，附加 -9 或 -f 可强制结束${C_RESET}"
+            exit 1
+        fi
+
+        SIGNAL="TERM"
+        SIGNAL_LABEL="SIGTERM"
+        if [ "$FORCE" -eq 1 ]; then
+            SIGNAL="KILL"
+            SIGNAL_LABEL="SIGKILL (-9)"
+        fi
+
+        echo "${C_BOLD}${C_CYAN}━━━ 结束进程 (${SIGNAL_LABEL}) ━━━${C_RESET}"
+
+        FAILED=0
+        KILLED=0
+
+        for pid in "${PIDS[@]}"; do
+            if ! [[ "$pid" =~ ^[0-9]+$ ]] || [ "$pid" -le 1 ]; then
+                echo "  ${C_RED}✗ 无效或受保护的 PID: ${pid}${C_RESET}"
+                FAILED=$((FAILED + 1))
+                continue
+            fi
+
+            if ! kill -0 "$pid" 2>/dev/null; then
+                if ps -p "$pid" >/dev/null 2>&1; then
+                    echo "  ${C_RED}✗ PID ${pid} 无权限操作（可能需要更高权限）${C_RESET}"
+                else
+                    echo "  ${C_YELLOW}⚠ 未找到 PID ${pid} 对应的进程（可能已退出）${C_RESET}"
+                fi
+                FAILED=$((FAILED + 1))
+                continue
+            fi
+
+            proc_name=$(ps -p "$pid" -o comm= 2>/dev/null | xargs basename 2>/dev/null || echo "unknown")
+            proc_args=$(ps -p "$pid" -o args= 2>/dev/null | sed 's/^[[:space:]]*//')
+            printf "  ${C_BLUE}PID %-7s${C_RESET} ${C_BOLD}%s${C_RESET} ${C_DIM}%s${C_RESET}\n" "$pid" "$proc_name" "${proc_args:0:72}"
+
+            if ! kill -s "$SIGNAL" "$pid" 2>/dev/null; then
+                echo "  ${C_RED}✗ 发送 ${SIGNAL_LABEL} 到 PID ${pid} 失败${C_RESET}"
+                FAILED=$((FAILED + 1))
+                continue
+            fi
+
+            exited=0
+            for _ in 1 2 3 4 5 6; do
+                if ! kill -0 "$pid" 2>/dev/null; then
+                    exited=1
+                    break
+                fi
+                sleep 0.1
+            done
+
+            if [ "$exited" -eq 1 ]; then
+                echo "  ${C_GREEN}✓ 已结束进程 ${pid} (${proc_name})${C_RESET}"
+                KILLED=$((KILLED + 1))
+            else
+                echo "  ${C_YELLOW}⚠ 已向 PID ${pid} 发送 ${SIGNAL_LABEL}，但进程仍在运行${C_RESET}"
+                if [ "$FORCE" -eq 0 ]; then
+                    echo "  ${C_DIM}  可使用: scripts kill -9 ${pid} 强制结束${C_RESET}"
+                fi
+                FAILED=$((FAILED + 1))
+            fi
+        done
+
+        echo ""
+        if [ "$FAILED" -eq 0 ]; then
+            echo "${C_GREEN}✓ 完成：共结束 ${KILLED} 个进程${C_RESET}"
+            exit 0
+        else
+            echo "${C_YELLOW}完成：成功 ${KILLED} 个，未结束/失败 ${FAILED} 个${C_RESET}"
+            [ "$KILLED" -gt 0 ] && exit 0 || exit 1
+        fi
         """###
     )
 }

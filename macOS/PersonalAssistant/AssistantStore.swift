@@ -23,7 +23,8 @@ final class AssistantStore: ObservableObject {
                     for: query,
                     hasResults: hasResultPanel,
                     isClipboardActive: isClipboardToolActive,
-                    isScriptsActive: isScriptsToolActive
+                    isScriptsActive: isScriptsToolActive,
+                    isWhiteboardActive: isWhiteboardToolActive
                 )
             }
         }
@@ -45,6 +46,7 @@ final class AssistantStore: ObservableObject {
     private var copyFeedbackTask: Task<Void, Never>?
     var clipboard: ClipboardMonitor
     var scripts: ScriptRunner
+    var whiteboard: WhiteboardStore
     @AppStorage("launchAtLogin") var launchAtLogin = false { didSet { updateLaunchAtLogin() } }
     @Published var launcherShortcut: ShortcutDefinition { didSet { saveShortcutSettings() } }
     @Published var customShortcuts: [ShortcutDefinition] { didSet { saveShortcutSettings() } }
@@ -57,26 +59,30 @@ final class AssistantStore: ObservableObject {
     private let launcherShortcutKey = "launcherShortcut"
     private let customShortcutsKey = "customShortcuts"
     private let scriptsShortcutSeededKey = "didSeedDefaultScriptsShortcut"
+    private let whiteboardShortcutSeededKey = "didSeedDefaultWhiteboardShortcut"
     private var shortcutsEnabled = false
 
     init(
         dictionaryURL: URL? = nil,
         registerShortcuts: Bool = true,
         clipboard: ClipboardMonitor? = nil,
-        scripts: ScriptRunner? = nil
+        scripts: ScriptRunner? = nil,
+        whiteboard: WhiteboardStore? = nil
     ) {
         translator = Translator(databaseURL: dictionaryURL)
         self.clipboard = clipboard ?? ClipboardMonitor()
         self.scripts = scripts ?? ScriptRunner()
+        self.whiteboard = whiteboard ?? WhiteboardStore()
         customTools = (try? JSONDecoder().decode([AssistantTool].self, from: UserDefaults.standard.data(forKey: "customTools") ?? Data())) ?? []
         launcherShortcut = (try? JSONDecoder().decode(ShortcutDefinition.self, from: UserDefaults.standard.data(forKey: launcherShortcutKey) ?? Data())) ?? .defaultLauncher
         let migratedQuickCommand = UserDefaults.standard.string(forKey: "quickCommand") ?? "translate"
         let savedCustomShortcuts = try? JSONDecoder().decode([ShortcutDefinition].self, from: UserDefaults.standard.data(forKey: customShortcutsKey) ?? Data())
         var initialCustomShortcuts = savedCustomShortcuts ?? [
             .init(keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(cmdKey | shiftKey), prefill: migratedQuickCommand),
-            .defaultScripts
+            .defaultScripts,
+            .defaultWhiteboard
         ]
-        var seededScriptsShortcut = false
+        var seededDefaults = false
         if savedCustomShortcuts != nil, !UserDefaults.standard.bool(forKey: scriptsShortcutSeededKey) {
             let hasScriptsPrefill = initialCustomShortcuts.contains {
                 $0.prefill.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "scripts"
@@ -87,7 +93,20 @@ final class AssistantStore: ObservableObject {
             }
             if !hasScriptsPrefill && !hasSameHotkey {
                 initialCustomShortcuts.append(.defaultScripts)
-                seededScriptsShortcut = true
+                seededDefaults = true
+            }
+        }
+        if savedCustomShortcuts != nil, !UserDefaults.standard.bool(forKey: whiteboardShortcutSeededKey) {
+            let hasBoardPrefill = initialCustomShortcuts.contains {
+                $0.prefill.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "board"
+            }
+            let hasSameHotkey = initialCustomShortcuts.contains {
+                $0.keyCode == ShortcutDefinition.defaultWhiteboard.keyCode &&
+                    $0.modifiers == ShortcutDefinition.defaultWhiteboard.modifiers
+            }
+            if !hasBoardPrefill && !hasSameHotkey {
+                initialCustomShortcuts.append(.defaultWhiteboard)
+                seededDefaults = true
             }
         }
         customShortcuts = initialCustomShortcuts
@@ -95,7 +114,10 @@ final class AssistantStore: ObservableObject {
             if !UserDefaults.standard.bool(forKey: scriptsShortcutSeededKey) {
                 UserDefaults.standard.set(true, forKey: scriptsShortcutSeededKey)
             }
-            if seededScriptsShortcut {
+            if !UserDefaults.standard.bool(forKey: whiteboardShortcutSeededKey) {
+                UserDefaults.standard.set(true, forKey: whiteboardShortcutSeededKey)
+            }
+            if seededDefaults {
                 UserDefaults.standard.set(try? JSONEncoder().encode(customShortcuts), forKey: customShortcutsKey)
             }
         }
@@ -131,9 +153,13 @@ final class AssistantStore: ObservableObject {
 
     var isScriptsToolActive: Bool { activeTool?.kind == .scripts }
 
+    var isWhiteboardToolActive: Bool { activeTool?.kind == .whiteboard }
+
     var clipboardSearchQuery: String? { isClipboardToolActive ? activeToolArgument : nil }
 
     var scriptsSearchQuery: String? { isScriptsToolActive ? activeToolArgument : nil }
+
+    var whiteboardSearchQuery: String? { isWhiteboardToolActive ? activeToolArgument : nil }
 
     var filteredClipboardEntries: [ClipboardEntry] {
         guard let query = clipboardSearchQuery?.trimmingCharacters(in: .whitespacesAndNewlines), !query.isEmpty else {
@@ -161,6 +187,7 @@ final class AssistantStore: ObservableObject {
     var searchPlaceholder: String {
         if isClipboardToolActive { return "筛选剪贴板历史" }
         if isScriptsToolActive { return "输入脚本名，空格后可附加参数" }
+        if isWhiteboardToolActive { return "筛选白板历史，或直接在下方记录" }
         return "搜索"
     }
 
@@ -169,7 +196,7 @@ final class AssistantStore: ObservableObject {
         return activeToolArgument?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    var hasResultPanel: Bool { translationQuery != nil || isClipboardToolActive || isScriptsToolActive || !results.isEmpty }
+    var hasResultPanel: Bool { translationQuery != nil || isClipboardToolActive || isScriptsToolActive || isWhiteboardToolActive || !results.isEmpty }
 
     private func scheduleTranslation() {
         translationTask?.cancel()
@@ -214,7 +241,7 @@ final class AssistantStore: ObservableObject {
     }
 
     var results: [AssistantItem] {
-        if translationQuery != nil || isClipboardToolActive || isScriptsToolActive { return [] }
+        if translationQuery != nil || isClipboardToolActive || isScriptsToolActive || isWhiteboardToolActive { return [] }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if let calculation = Calculator.evaluate(text) { return [.calculation(calculation)] }
         if text.isEmpty { return [] }
@@ -308,7 +335,7 @@ final class AssistantStore: ObservableObject {
     }
 
     func moveSelection(by offset: Int) {
-        if isScriptsToolActive && scripts.hasLogSession { return }
+        if isWhiteboardToolActive || (isScriptsToolActive && scripts.hasLogSession) { return }
         let count: Int
         if translationQuery != nil { count = translationLookup?.entries.count ?? 0 }
         else if isClipboardToolActive { count = filteredClipboardEntries.count }
@@ -453,6 +480,8 @@ final class AssistantStore: ObservableObject {
             if !resolved.scriptQuery.isEmpty, let script = resolved.matches.first {
                 runScript(script, arguments: resolved.arguments)
             }
+        case .whiteboard:
+            query = tool.command + " " + argument
         }
     }
 
@@ -465,6 +494,7 @@ final class AssistantStore: ObservableObject {
         case .json: symbol = "curlybraces"
         case .clipboard: symbol = "clipboard"
         case .scripts: symbol = "terminal"
+        case .whiteboard: symbol = "square.and.pencil"
         }
         customTools.append(.init(id: UUID().uuidString, title: title.isEmpty ? trimmed : title, command: trimmed, hint: "\(trimmed) + 空格", symbol: symbol, kind: kind))
     }

@@ -16,6 +16,7 @@ struct ShortcutDefinition: Identifiable, Codable, Hashable {
 
     static let defaultLauncher = ShortcutDefinition(keyCode: UInt32(kVK_Space), modifiers: UInt32(cmdKey))
     static let defaultScripts = ShortcutDefinition(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(optionKey), prefill: "scripts")
+    static let defaultWhiteboard = ShortcutDefinition(keyCode: UInt32(kVK_ANSI_B), modifiers: UInt32(optionKey), prefill: "board")
 
     var displayText: String {
         guard let keyCode else { return "录制快捷键" }

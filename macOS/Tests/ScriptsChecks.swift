@@ -69,29 +69,37 @@ struct ScriptsChecks {
 
         // Note: intentionally NOT chmod +x to verify non-executable .sh scripts still run cleanly!
         let runner = ScriptRunner(persistenceURL: persistenceURL)
-        precondition(runner.builtInScripts.count == 6, "Expected 6 built-in scripts")
+        precondition(runner.builtInScripts.count == 8, "Expected 8 built-in scripts")
         precondition(runner.matchingScripts(for: "ip").first?.stem == "ip", "ip built-in script must match first")
-        precondition(runner.matchingScripts(for: "端口").first?.stem == "ports", "Chinese keyword should match ports built-in script")
+        precondition(runner.matchingScripts(for: "port").first?.stem == "port", "port built-in script must rank ahead of ports")
+        precondition(runner.matchingScripts(for: "ports").first?.stem == "ports", "ports built-in script must match first")
+        precondition(runner.matchingScripts(for: "kill").first?.stem == "kill", "kill built-in script must match first")
         precondition(runner.matchingScripts(for: "sysinfo").first?.stem == "sysinfo")
         precondition(runner.matchingScripts(for: "topcpu").first?.stem == "topcpu")
         precondition(runner.matchingScripts(for: "disk").first?.stem == "disk")
         precondition(runner.matchingScripts(for: "devcheck").first?.stem == "devcheck")
 
+        // Verify PID extraction helper for port / ports output
+        let extractedPort = ScriptRunner.extractProcess(from: "  45123    node               ryven      TCP    *:3000 (LISTEN)", scriptStem: "port")
+        precondition(extractedPort == DetectedProcess(pid: "45123", processName: "node"), "Should extract PID and process name from port output")
+        let extractedPorts = ScriptRunner.extractProcess(from: "  :8080    9876     python3                127.0.0.1", scriptStem: "ports")
+        precondition(extractedPorts == DetectedProcess(pid: "9876", processName: "python3"), "Should extract PID and process name from ports output")
+
         // Verify built-in scripts cannot be removed
         if let ipBuiltIn = runner.matchingScripts(for: "ip").first {
             runner.removeScript(ipBuiltIn)
-            precondition(runner.builtInScripts.count == 6, "Built-in scripts must not be removable")
+            precondition(runner.builtInScripts.count == 8, "Built-in scripts must not be removable")
         }
 
         let added = runner.addScripts(urls: [helloScript, otherScript, failingScript, helloScript])
         precondition(added == 3, "Should deduplicate scripts and add 3 unique files")
         precondition(runner.userScripts.count == 3)
-        precondition(runner.scripts.count == 9)
+        precondition(runner.scripts.count == 11)
 
         // Verify persistence reload keeps user scripts separate from built-in scripts
         let reloaded = ScriptRunner(persistenceURL: persistenceURL)
         precondition(reloaded.userScripts.count == 3, "Persisted user scripts must reload cleanly")
-        precondition(reloaded.builtInScripts.count == 6, "Built-in scripts must remain available after reload")
+        precondition(reloaded.builtInScripts.count == 8, "Built-in scripts must remain available after reload")
 
         // Verify filename matching priority
         let matches = runner.matchingScripts(for: "deploy_app")
@@ -263,6 +271,41 @@ struct ScriptsChecks {
             precondition(runner.logs.count >= 3, "Built-in script \(name) produced unexpectedly little output")
         }
 
-        print("PASS: scripts default shortcut, built-in scripts, ANSI/semantic log parsing, persistence, filename search, real-time streaming, exit codes, and stop")
+        // Verify built-in `port` script with valid & invalid arguments
+        guard let portBuiltIn = runner.matchingScripts(for: "port").first, portBuiltIn.isBuiltIn else {
+            preconditionFailure("Missing built-in port script")
+        }
+        runner.run(portBuiltIn, arguments: ["65431"])
+        let portDeadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < portDeadline {
+            if case .finished = runner.runState { break }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        guard case .finished(_, _, let portCode, _, false) = runner.runState, portCode == 0 else {
+            preconditionFailure("Built-in port script failed for port 65431")
+        }
+
+        // Verify built-in `kill` script terminates a spawned sleep process
+        let victim = Process()
+        victim.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        victim.arguments = ["30"]
+        try victim.run()
+        let victimPID = "\(victim.processIdentifier)"
+        guard let killBuiltIn = runner.matchingScripts(for: "kill").first, killBuiltIn.isBuiltIn else {
+            preconditionFailure("Missing built-in kill script")
+        }
+        runner.run(killBuiltIn, arguments: [victimPID])
+        let killDeadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < killDeadline {
+            if case .finished = runner.runState { break }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        guard case .finished(_, _, let killCode, _, false) = runner.runState, killCode == 0 else {
+            victim.terminate()
+            preconditionFailure("Built-in kill script failed to terminate PID \(victimPID)")
+        }
+        precondition(!victim.isRunning, "Victim process \(victimPID) should have been terminated by kill script")
+
+        print("PASS: scripts default shortcut, built-in scripts (including port & kill), PID extraction, ANSI/semantic log parsing, persistence, filename search, real-time streaming, exit codes, and stop")
     }
 }

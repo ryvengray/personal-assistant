@@ -254,7 +254,17 @@ final class LauncherPanelController {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak store] event in
                 guard let self, let store, self.panel?.isKeyWindow == true,
                       event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return event }
-                if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
+                let firstTextView = event.window?.firstResponder as? NSTextView
+                if firstTextView?.hasMarkedText() == true { return event }
+                if store.isWhiteboardToolActive {
+                    if event.keyCode == 53 { // Escape
+                        store.dismissLauncher(); return nil
+                    }
+                    if firstTextView?.isFieldEditor == true, event.keyCode == 51 {
+                        if store.removeEmptyToolPrefix() { return nil }
+                    }
+                    return event
+                }
                 switch event.keyCode {
                 case 125: // ↓
                     store.moveSelection(by: 1); return nil
@@ -281,7 +291,8 @@ final class LauncherPanelController {
         isPreparingPresentation = false
         updateLayout(for: store.query, hasResults: store.hasResultPanel,
                      isClipboardActive: store.isClipboardToolActive,
-                     isScriptsActive: store.isScriptsToolActive, animate: false)
+                     isScriptsActive: store.isScriptsToolActive,
+                     isWhiteboardActive: store.isWhiteboardToolActive, animate: false)
         position(panel, on: activeScreen())
         // The hosting view lays itself out as part of the next display pass.
         // Do not force a subtree layout here: SwiftUI may already be laying it out.
@@ -296,15 +307,24 @@ final class LauncherPanelController {
             guard let self, self.presentationRevision == revision, self.wantsPresentation else { return }
             self.updateLayout(for: store.query, hasResults: store.hasResultPanel,
                               isClipboardActive: store.isClipboardToolActive,
-                              isScriptsActive: store.isScriptsToolActive, animate: false)
+                              isScriptsActive: store.isScriptsToolActive,
+                              isWhiteboardActive: store.isWhiteboardToolActive, animate: false)
             panel.contentView?.displayIfNeeded()
             // The first presentation can happen before SwiftUI has installed
             // the TextField as a responder. Request focus after that pass.
             store.focusRequest = UUID()
-            self.focusSearchField(in: panel)
+            if store.isWhiteboardToolActive {
+                self.focusWhiteboardEditor(in: panel)
+            } else {
+                self.focusSearchField(in: panel)
+            }
             DispatchQueue.main.async { [weak self, weak panel] in
                 guard let self, let panel else { return }
-                self.focusSearchField(in: panel)
+                if store.isWhiteboardToolActive {
+                    self.focusWhiteboardEditor(in: panel)
+                } else {
+                    self.focusSearchField(in: panel)
+                }
             }
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.14
@@ -370,24 +390,29 @@ final class LauncherPanelController {
         hasResults: Bool,
         isClipboardActive: Bool = false,
         isScriptsActive: Bool = false,
+        isWhiteboardActive: Bool = false,
         animate: Bool = true
     ) {
         guard let panel, !isPreparingPresentation else { return }
         let expanded = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasResults
-        // Clipboard rows carry multi-line previews and Scripts displays live logs,
-        // so both tools receive a dedicated taller view.
+        // Clipboard rows carry multi-line previews, Scripts displays live logs,
+        // and Whiteboard needs a spacious canvas + optional history drawer.
+        let targetWidth: CGFloat = isWhiteboardActive ? 780 : 656
         let targetHeight: CGFloat
-        if isScriptsActive {
+        if isWhiteboardActive {
+            targetHeight = 590
+        } else if isScriptsActive {
             targetHeight = 580
         } else if isClipboardActive {
             targetHeight = 560
         } else {
             targetHeight = expanded ? 360 : 80
         }
-        let targetSize = NSSize(width: 656, height: targetHeight)
+        let targetSize = NSSize(width: targetWidth, height: targetHeight)
         guard panel.frame.size != targetSize else { return }
         let top = panel.frame.maxY
-        let targetFrame = NSRect(x: panel.frame.minX, y: top - targetSize.height, width: targetSize.width, height: targetSize.height)
+        let centerX = panel.frame.midX
+        let targetFrame = NSRect(x: centerX - targetSize.width / 2, y: top - targetSize.height, width: targetSize.width, height: targetSize.height)
         if animate && panel.isVisible && !isHiding && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.18
@@ -421,6 +446,21 @@ final class LauncherPanelController {
     private func focusSearchField(in panel: NSPanel) {
         guard panel.isKeyWindow, let contentView = panel.contentView else { return }
         _ = focusEditableTextField(in: contentView)
+    }
+
+    private func focusWhiteboardEditor(in panel: NSPanel) {
+        guard panel.isKeyWindow, let contentView = panel.contentView else { return }
+        _ = focusMultiLineTextView(in: contentView)
+    }
+
+    private func focusMultiLineTextView(in view: NSView) -> Bool {
+        if let textView = view as? NSTextView, !textView.isFieldEditor, textView.isEditable {
+            return textView.window?.makeFirstResponder(textView) == true
+        }
+        for subview in view.subviews {
+            if focusMultiLineTextView(in: subview) { return true }
+        }
+        return false
     }
 
     private func focusEditableTextField(in view: NSView) -> Bool {

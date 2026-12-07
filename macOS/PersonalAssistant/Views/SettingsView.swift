@@ -4,7 +4,7 @@ import SwiftUI
 
 struct SettingsView: View {
     private enum Destination: String, CaseIterable, Identifiable {
-        case general, translate, json, clipboard, scripts
+        case general, translate, json, clipboard, scripts, whiteboard
 
         var id: Self { self }
         var title: String {
@@ -14,6 +14,7 @@ struct SettingsView: View {
             case .json: return "JSON"
             case .clipboard: return "剪贴板"
             case .scripts: return "脚本"
+            case .whiteboard: return "白板"
             }
         }
         var symbol: String {
@@ -23,6 +24,7 @@ struct SettingsView: View {
             case .json: return "curlybraces"
             case .clipboard: return "clipboard"
             case .scripts: return "terminal"
+            case .whiteboard: return "square.and.pencil"
             }
         }
     }
@@ -49,7 +51,7 @@ struct SettingsView: View {
                         .tag(Destination.general)
                 }
                 Section("插件") {
-                    ForEach([Destination.translate, .json, .clipboard, .scripts]) { destination in
+                    ForEach([Destination.translate, .json, .clipboard, .scripts, .whiteboard]) { destination in
                         Label(destination.title, systemImage: destination.symbol).tag(destination)
                     }
                 }
@@ -63,6 +65,7 @@ struct SettingsView: View {
                 case .json: jsonSettings
                 case .clipboard: clipboardSettings
                 case .scripts: ScriptsSettingsView(runner: assistant.scripts)
+                case .whiteboard: WhiteboardSettingsView(store: assistant.whiteboard)
                 }
             }
             .navigationTitle(selection.title)
@@ -135,6 +138,7 @@ struct SettingsView: View {
                     Text("JSON 编辑").tag(AssistantTool.Kind.json)
                     Text("剪贴板").tag(AssistantTool.Kind.clipboard)
                     Text("脚本").tag(AssistantTool.Kind.scripts)
+                    Text("白板").tag(AssistantTool.Kind.whiteboard)
                 }.pickerStyle(.segmented)
                 Button("添加") {
                     assistant.addCustomTool(command: command, title: title, kind: kind)
@@ -370,6 +374,37 @@ private struct ScriptsSettingsView: View {
                 }
                 .disabled(runner.userScripts.isEmpty)
                 Text("仅从助手列表中移除自定义记录，不影响自带脚本，也不会删除磁盘上的本地脚本文件。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .padding(20)
+    }
+}
+
+private struct WhiteboardSettingsView: View {
+    @ObservedObject var store: WhiteboardStore
+
+    var body: some View {
+        Form {
+            Section("白板") {
+                Text("输入 board + 空格或按默认快捷键 ⌥B 打开白板，支持文字与涂鸦两种模式，适合临时记下内容、粘贴查看细节或随手草图。")
+                Text("点击右上角「刷新」（⌘R）会将当前内容自动归档到左侧历史抽屉（⌘\\）并开启空白白板；快捷键可在“通用 → 快捷键”中自定义。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("历史记录管理") {
+                HStack {
+                    Text("已归档历史")
+                    Spacer()
+                    Text("\(store.history.count) 条")
+                        .foregroundStyle(.secondary)
+                        .monospaced()
+                }
+                Button("清空所有白板历史", role: .destructive) {
+                    store.clearAllHistory()
+                }
+                .disabled(store.history.isEmpty)
+                Text("仅清空已保存的历史记录，不会清空当前正在编辑的白板内容。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
