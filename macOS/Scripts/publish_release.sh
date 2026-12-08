@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Bump macOS app version, build PAS.dmg, sign it with Sparkle EdDSA key,
 # generate appcast.xml, publish a GitHub Release to
-# ryvengray/personal-assistant-releases, and commit & push the version bump.
+# ryvengray/personal-assistant, and commit & push the version bump.
 
 set -euo pipefail
 
@@ -12,7 +12,7 @@ pbxproj_rel="macOS/PersonalAssistant.xcodeproj/project.pbxproj"
 pbxproj_path="${project_root}/${pbxproj_rel}"
 dist_dir="${project_root}/dist"
 
-REPO="${RELEASE_REPO:-ryvengray/personal-assistant-releases}"
+REPO="${RELEASE_REPO:-ryvengray/personal-assistant}"
 SPARKLE_ACCOUNT="${SPARKLE_ACCOUNT:-personal-assistant}"
 SPM_CACHE_DIR="${SPM_CACHE_DIR:-/tmp/pas-spm}"
 RELEASE_NOTES="${RELEASE_NOTES:-}"

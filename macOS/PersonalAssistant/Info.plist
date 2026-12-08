@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>SUFeedURL</key>
-	<string>https://github.com/ryvengray/personal-assistant-releases/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/ryvengray/personal-assistant/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>go9eCvqV7N49ZU3imnqwt2JoaFXqZtyoEuHzSZfVMzc=</string>
 	<key>SUEnableAutomaticChecks</key>
