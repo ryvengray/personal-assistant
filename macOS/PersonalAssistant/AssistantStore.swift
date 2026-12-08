@@ -42,6 +42,7 @@ final class AssistantStore: ObservableObject {
     @Published var jsonToEdit: String?
     @Published var error: String?
     @Published var shouldOpenAccessibilitySettings = false
+    @Published var shouldOpenScreenRecordingSettings = false
     @Published var copiedCalculation: String?
     private var copyFeedbackTask: Task<Void, Never>?
     var clipboard: ClipboardMonitor
@@ -60,6 +61,7 @@ final class AssistantStore: ObservableObject {
     private let customShortcutsKey = "customShortcuts"
     private let scriptsShortcutSeededKey = "didSeedDefaultScriptsShortcut"
     private let whiteboardShortcutSeededKey = "didSeedDefaultWhiteboardShortcut"
+    private let screenshotShortcutSeededKey = "didSeedDefaultScreenshotShortcut"
     private var shortcutsEnabled = false
 
     init(
@@ -80,7 +82,8 @@ final class AssistantStore: ObservableObject {
         var initialCustomShortcuts = savedCustomShortcuts ?? [
             .init(keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(cmdKey | shiftKey), prefill: migratedQuickCommand),
             .defaultScripts,
-            .defaultWhiteboard
+            .defaultWhiteboard,
+            .defaultScreenshot
         ]
         var seededDefaults = false
         if savedCustomShortcuts != nil, !UserDefaults.standard.bool(forKey: scriptsShortcutSeededKey) {
@@ -109,6 +112,19 @@ final class AssistantStore: ObservableObject {
                 seededDefaults = true
             }
         }
+        if savedCustomShortcuts != nil, !UserDefaults.standard.bool(forKey: screenshotShortcutSeededKey) {
+            let hasShotPrefill = initialCustomShortcuts.contains {
+                $0.prefill.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "shot"
+            }
+            let hasSameHotkey = initialCustomShortcuts.contains {
+                $0.keyCode == ShortcutDefinition.defaultScreenshot.keyCode &&
+                    $0.modifiers == ShortcutDefinition.defaultScreenshot.modifiers
+            }
+            if !hasShotPrefill && !hasSameHotkey {
+                initialCustomShortcuts.append(.defaultScreenshot)
+                seededDefaults = true
+            }
+        }
         customShortcuts = initialCustomShortcuts
         if registerShortcuts {
             if !UserDefaults.standard.bool(forKey: scriptsShortcutSeededKey) {
@@ -116,6 +132,9 @@ final class AssistantStore: ObservableObject {
             }
             if !UserDefaults.standard.bool(forKey: whiteboardShortcutSeededKey) {
                 UserDefaults.standard.set(true, forKey: whiteboardShortcutSeededKey)
+            }
+            if !UserDefaults.standard.bool(forKey: screenshotShortcutSeededKey) {
+                UserDefaults.standard.set(true, forKey: screenshotShortcutSeededKey)
             }
             if seededDefaults {
                 UserDefaults.standard.set(try? JSONEncoder().encode(customShortcuts), forKey: customShortcutsKey)
@@ -302,7 +321,12 @@ final class AssistantStore: ObservableObject {
             // Preserve the current search so the next global invocation restores it.
             LauncherPanelController.shared.hidePreservingState()
             NSWorkspace.shared.openApplication(at: app.url, configuration: .init())
-        case .tool(let tool): query = tool.command + " "; focusRequest = UUID()
+        case .tool(let tool):
+            if tool.kind == .screenshot {
+                startScreenshot()
+            } else {
+                query = tool.command + " "; focusRequest = UUID()
+            }
         case .calculation(let result): copyCalculation(result)
         case .webSearch(let query): searchWeb(for: query)
         }
@@ -417,6 +441,21 @@ final class AssistantStore: ObservableObject {
         LauncherPanelController.shared.openAccessibilitySettings()
     }
 
+    func openScreenRecordingSettings() {
+        shouldOpenScreenRecordingSettings = false
+        ScreenshotService.openScreenRecordingSettings()
+    }
+
+    func startScreenshot() {
+        ScreenshotOverlayController.shared.startCapture { [weak self] message, needsPermission in
+            guard let self else { return }
+            self.shouldOpenAccessibilitySettings = false
+            self.shouldOpenScreenRecordingSettings = needsPermission
+            self.error = message
+            LauncherPanelController.shared.show(store: self)
+        }
+    }
+
     /// Exact results are already the requested lookup. Only suggestion chips
     /// may replace the search text and start another query.
     func confirmTranslationSuggestion(_ lookup: DictionaryLookup? = nil) {
@@ -482,6 +521,8 @@ final class AssistantStore: ObservableObject {
             }
         case .whiteboard:
             query = tool.command + " " + argument
+        case .screenshot:
+            startScreenshot()
         }
     }
 
@@ -495,6 +536,7 @@ final class AssistantStore: ObservableObject {
         case .clipboard: symbol = "clipboard"
         case .scripts: symbol = "terminal"
         case .whiteboard: symbol = "square.and.pencil"
+        case .screenshot: symbol = "camera.viewfinder"
         }
         customTools.append(.init(id: UUID().uuidString, title: title.isEmpty ? trimmed : title, command: trimmed, hint: "\(trimmed) + 空格", symbol: symbol, kind: kind))
     }
@@ -521,6 +563,10 @@ final class AssistantStore: ObservableObject {
         guard let definition = customShortcuts[safe: index] else { return }
         let text = definition.prefill.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if tool(matchingShortcutPrefill: text)?.kind == .screenshot {
+            startScreenshot()
+            return
+        }
         showLauncher(prefill: text + " ")
     }
 

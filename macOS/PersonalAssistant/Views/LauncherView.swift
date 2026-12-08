@@ -26,8 +26,12 @@ struct LauncherView: View {
             if assistant.shouldOpenAccessibilitySettings {
                 Button("打开辅助功能设置") { assistant.openAccessibilitySettings() }
             }
-            Button(assistant.shouldOpenAccessibilitySettings ? "稍后" : "好", role: .cancel) {
+            if assistant.shouldOpenScreenRecordingSettings {
+                Button("打开屏幕录制设置") { assistant.openScreenRecordingSettings() }
+            }
+            Button((assistant.shouldOpenAccessibilitySettings || assistant.shouldOpenScreenRecordingSettings) ? "稍后" : "好", role: .cancel) {
                 assistant.shouldOpenAccessibilitySettings = false
+                assistant.shouldOpenScreenRecordingSettings = false
             }
         } message: { Text(assistant.error ?? "") }
     }

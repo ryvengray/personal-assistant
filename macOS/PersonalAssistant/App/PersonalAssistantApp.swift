@@ -4,11 +4,18 @@ import SwiftUI
 struct PersonalAssistantApp: App {
     @StateObject private var assistant = AssistantStore()
     @StateObject private var updater = AppUpdater()
+    @ObservedObject private var pinnedScreenshots = PinnedScreenshotManager.shared
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
         MenuBarExtra("Personal Assistant", systemImage: "sparkles") {
             Button("打开助手  ⌘Space") { assistant.showLauncher() }
+            Button("截屏  ⌥A") { assistant.startScreenshot() }
+            if pinnedScreenshots.activeCount > 0 {
+                Button("关闭所有悬浮截屏 (\(pinnedScreenshots.activeCount))") {
+                    pinnedScreenshots.closeAll()
+                }
+            }
             Divider()
             Button("检查更新…") { updater.checkForUpdates() }
                 .disabled(!updater.canCheckForUpdates)

@@ -4,7 +4,7 @@ import SwiftUI
 
 struct SettingsView: View {
     private enum Destination: String, CaseIterable, Identifiable {
-        case general, translate, json, clipboard, scripts, whiteboard
+        case general, translate, json, clipboard, scripts, whiteboard, screenshot
 
         var id: Self { self }
         var title: String {
@@ -15,6 +15,7 @@ struct SettingsView: View {
             case .clipboard: return "剪贴板"
             case .scripts: return "脚本"
             case .whiteboard: return "白板"
+            case .screenshot: return "截屏"
             }
         }
         var symbol: String {
@@ -25,6 +26,7 @@ struct SettingsView: View {
             case .clipboard: return "clipboard"
             case .scripts: return "terminal"
             case .whiteboard: return "square.and.pencil"
+            case .screenshot: return "camera.viewfinder"
             }
         }
     }
@@ -51,7 +53,7 @@ struct SettingsView: View {
                         .tag(Destination.general)
                 }
                 Section("插件") {
-                    ForEach([Destination.translate, .json, .clipboard, .scripts, .whiteboard]) { destination in
+                    ForEach([Destination.translate, .json, .clipboard, .scripts, .whiteboard, .screenshot]) { destination in
                         Label(destination.title, systemImage: destination.symbol).tag(destination)
                     }
                 }
@@ -66,6 +68,7 @@ struct SettingsView: View {
                 case .clipboard: clipboardSettings
                 case .scripts: ScriptsSettingsView(runner: assistant.scripts)
                 case .whiteboard: WhiteboardSettingsView(store: assistant.whiteboard)
+                case .screenshot: ScreenshotSettingsView(onStartCapture: { assistant.startScreenshot() })
                 }
             }
             .navigationTitle(selection.title)
@@ -139,6 +142,7 @@ struct SettingsView: View {
                     Text("剪贴板").tag(AssistantTool.Kind.clipboard)
                     Text("脚本").tag(AssistantTool.Kind.scripts)
                     Text("白板").tag(AssistantTool.Kind.whiteboard)
+                    Text("截屏").tag(AssistantTool.Kind.screenshot)
                 }.pickerStyle(.segmented)
                 Button("添加") {
                     assistant.addCustomTool(command: command, title: title, kind: kind)
@@ -410,5 +414,60 @@ private struct WhiteboardSettingsView: View {
         }
         .formStyle(.grouped)
         .padding(20)
+    }
+}
+
+private struct ScreenshotSettingsView: View {
+    let onStartCapture: () -> Void
+    @ObservedObject private var pinned = PinnedScreenshotManager.shared
+    @AppStorage("screenshotAutoSaveToDesktop") private var autoSaveToDesktop = false
+    @State private var hasPermission = ScreenshotService.hasScreenRecordingPermission
+
+    var body: some View {
+        Form {
+            Section("截屏与桌面悬浮") {
+                Text("按默认快捷键 ⌥A、或在启动器中输入 shot / 截屏即可立即截屏。支持自动识别窗口、自由框选、取色（C）、矩形/椭圆/箭头/画笔/马赛克/文字标注、OCR 文字识别，以及一键悬浮置顶到桌面（P）。")
+                Text("悬浮窗支持拖拽移动、滚轮缩放、切换透明度、双击复制图片、右键菜单及 Esc 关闭。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button {
+                    onStartCapture()
+                } label: {
+                    Label("立即截屏 (⌥A)", systemImage: "camera.viewfinder")
+                }
+            }
+            Section("权限与行为") {
+                HStack {
+                    Text("屏幕录制权限")
+                    Spacer()
+                    Text(hasPermission ? "已授权" : "未授权")
+                        .foregroundStyle(hasPermission ? .green : .orange)
+                        .font(.caption)
+                }
+                if !hasPermission {
+                    Button("打开系统屏幕录制设置…") {
+                        ScreenshotService.openScreenRecordingSettings()
+                    }
+                }
+                Toggle("复制截屏时自动保存一份到桌面", isOn: $autoSaveToDesktop)
+            }
+            Section("当前悬浮截屏") {
+                HStack {
+                    Text("已悬浮窗口")
+                    Spacer()
+                    Text("\(pinned.activeCount) 个")
+                        .foregroundStyle(.secondary)
+                        .monospaced()
+                }
+                Button("关闭所有悬浮截屏", role: .destructive) {
+                    pinned.closeAll()
+                }
+                .disabled(pinned.activeCount == 0)
+            }
+        }
+        .formStyle(.grouped)
+        .padding(20)
+        .onAppear {
+            hasPermission = ScreenshotService.hasScreenRecordingPermission
+        }
     }
 }

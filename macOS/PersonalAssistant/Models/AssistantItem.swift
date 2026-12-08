@@ -44,7 +44,7 @@ enum AssistantItem: Identifiable {
 }
 
 struct AssistantTool: Identifiable, Codable, Hashable {
-    enum Kind: String, Codable, CaseIterable { case translate, json, clipboard, scripts, whiteboard }
+    enum Kind: String, Codable, CaseIterable { case translate, json, clipboard, scripts, whiteboard, screenshot }
     let id: String
     var title: String
     var command: String
@@ -57,7 +57,8 @@ struct AssistantTool: Identifiable, Codable, Hashable {
         .init(id: "json", title: "JSON 查看与编辑", command: "json", hint: "json + 空格 + JSON", symbol: "curlybraces", kind: .json),
         .init(id: "clipboard", title: "剪贴板历史", command: "clipboard", hint: "clipboard + 空格", symbol: "clipboard", kind: .clipboard),
         .init(id: "scripts", title: "脚本", command: "scripts", hint: "scripts + 空格 + 脚本文件名", symbol: "terminal", kind: .scripts),
-        .init(id: "whiteboard", title: "白板", command: "board", hint: "board + 空格 · 临时便签与涂鸦白板", symbol: "square.and.pencil", kind: .whiteboard)
+        .init(id: "whiteboard", title: "白板", command: "board", hint: "board + 空格 · 临时便签与涂鸦白板", symbol: "square.and.pencil", kind: .whiteboard),
+        .init(id: "screenshot", title: "截屏", command: "shot", hint: "shot · 区域/窗口截屏、标注与桌面悬浮", symbol: "camera.viewfinder", kind: .screenshot)
     ]
 }
 
