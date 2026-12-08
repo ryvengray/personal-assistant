@@ -211,7 +211,7 @@ enum ScreenshotService {
 
         let content: SCShareableContent
         do {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         } catch {
             throw ScreenshotError.captureFailed(error.localizedDescription)
         }

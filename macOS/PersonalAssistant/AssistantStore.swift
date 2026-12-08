@@ -49,6 +49,7 @@ final class AssistantStore: ObservableObject {
     var scripts: ScriptRunner
     var whiteboard: WhiteboardStore
     @AppStorage("launchAtLogin") var launchAtLogin = false { didSet { updateLaunchAtLogin() } }
+    @AppStorage("defaultWebSearchEngine") var webSearchEngineRawValue: String = WebSearchEngine.google.rawValue
     @Published var launcherShortcut: ShortcutDefinition { didSet { saveShortcutSettings() } }
     @Published var customShortcuts: [ShortcutDefinition] { didSet { saveShortcutSettings() } }
     @Published private(set) var shortcutError: String?
@@ -141,11 +142,25 @@ final class AssistantStore: ObservableObject {
             }
         }
         shortcutError = nil
-        apps = launcher.discoverApps()
         shortcut.onPress = { [weak self] id in Task { @MainActor in self?.handleShortcut(id) } }
         if registerShortcuts {
             shortcutsEnabled = true
             registerConfiguredShortcuts()
+        }
+        let appLauncher = launcher
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let discovered = appLauncher.discoverApps()
+            await MainActor.run { [weak self] in
+                self?.apps = discovered
+            }
+        }
+    }
+
+    var webSearchEngine: WebSearchEngine {
+        get { WebSearchEngine(rawValue: webSearchEngineRawValue) ?? .google }
+        set {
+            objectWillChange.send()
+            webSearchEngineRawValue = newValue.rawValue
         }
     }
 
@@ -276,7 +291,7 @@ final class AssistantStore: ObservableObject {
         }
         let appResults = ranked.prefix(12).map { AssistantItem.application($0.app) }
         let items = tools + appResults
-        return items.isEmpty ? [.webSearch(text)] : items
+        return items.isEmpty ? [.webSearch(query: text, engine: webSearchEngine)] : items
     }
 
     /// A plugin shortcut restores its in-progress state only when it targets
@@ -328,14 +343,12 @@ final class AssistantStore: ObservableObject {
                 query = tool.command + " "; focusRequest = UUID()
             }
         case .calculation(let result): copyCalculation(result)
-        case .webSearch(let query): searchWeb(for: query)
+        case .webSearch(let query, let engine): searchWeb(for: query, engine: engine)
         }
     }
 
-    private func searchWeb(for query: String) {
-        var components = URLComponents(string: "https://www.google.com/search")
-        components?.queryItems = [URLQueryItem(name: "q", value: query)]
-        guard let url = components?.url else {
+    private func searchWeb(for query: String, engine: WebSearchEngine) {
+        guard let url = engine.searchURL(for: query) else {
             error = "无法创建搜索链接，请重试。"
             return
         }

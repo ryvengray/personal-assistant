@@ -1,65 +1,160 @@
-# Personal Assistant
+<p align="center">
+  <img src="macOS/Design/PAS-icon-source.png" width="112" height="112" alt="PAS Icon" />
+</p>
 
-原生 macOS 个人助手。macOS 客户端放在 `macOS/` 下，项目根目录为未来后端服务预留。
+<h1 align="center">PAS (Personal Assistant)</h1>
+
+<p align="center">
+  原生 macOS 效率启动器与开发者随身助手 —— 轻快、离线优先、开箱即用。
+</p>
+
+<p align="center">
+  <a href="https://github.com/ryvengray/personal-assistant/releases/latest">
+    <img src="https://img.shields.io/github/v/release/ryvengray/personal-assistant?style=flat-square&label=Release" alt="Latest Release" />
+  </a>
+  <img src="https://img.shields.io/badge/macOS-15.5%2B-blue?style=flat-square" alt="macOS 15.5+" />
+  <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20%26%20Intel-green?style=flat-square" alt="Universal Binary" />
+  <img src="https://img.shields.io/badge/Swift-SwiftUI%20%2B%20AppKit-orange?style=flat-square" alt="SwiftUI + AppKit" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="MIT License" />
+  </a>
+</p>
+
+---
+
+## 下载安装
+
+前往 [GitHub Releases](https://github.com/ryvengray/personal-assistant/releases/latest) 下载最新 Universal 通用版 `PAS-v*.dmg`（同时支持 Apple Silicon 与 Intel Mac），打开后将 `PAS.app` 拖入「应用程序」即可使用。
+
+内置 **Sparkle 2** 自动更新，后续可在菜单栏 `✨ → 检查更新…` 一键升级。
+
+---
+
+## 核心功能
+
+### 1. 快速启动与计算
+- **应用搜索**：支持中英文、拼音与首字母检索本机应用，按回车秒开；支持浏览器搜索兜底。
+- **实时计算器**：输入四则运算表达式（如 `18.5 * (3 + 2)`）即时得出结果，回车一键复制。
+
+### 2. 截屏与桌面悬浮（`shot` / `⌥A`）
+- **智能选区**：基于 `ScreenCaptureKit` 冻结 Retina 画面，悬停自动锁定桌面窗口（单击即选）、拖拽自由框选、`⌘A` 全屏、8 向缩放与坐标微调。
+- **屏幕取色**：框选前实时显示色块、HEX 色值与坐标，按 `C` 一键复制色值。
+- **完整标注**：矩形、椭圆、箭头、画笔、像素马赛克打码、行内文字标注与 `⌘Z` 撤销。
+- **离线 OCR**：内置 Apple Vision 中英文字识别，一键提取选区文字到剪贴板。
+- **桌面悬浮置顶（`P`）**：将截屏以圆角阴影浮窗置顶悬浮在任意桌面空间；支持任意拖拽移动、滚轮平滑缩放（25%～400%）、透明度调节、双击复制、OCR 识别与多浮窗管理。
+
+### 3. Markdown 白板与涂鸦（`board` / `⌥B`）
+- **文字模式（默认 Markdown）**：编辑态实时 Markdown 语法高亮、支持等宽字体切换（适合查看日志/代码）；按 `⌘E` 切换渲染预览，支持标题、表格、代码块一键复制及**可点击勾选的待办复选框**。
+- **涂鸦模式**：暗色点阵画布、平滑曲线绘制、画笔/橡皮擦、6 色 3 档笔触、撤回/重做（`⌘Z` / `⌘⇧Z`），支持一键复制为 PNG 图片。
+- **刷新归档 & 历史抽屉**：点击「刷新」（`⌘R`）自动保存当前内容并开启空白页；展开左侧历史抽屉（`⌘\`）可预览文字摘要与涂鸦缩略图、随时载入或删除，本地自动持久化。
+
+### 4. 本地 Shell 脚本执行器（`scripts` / `⌥S`）
+- **8 个开箱即用的内置脚本**：
+  - `port <端口>`：查看指定端口占用进程与命令行，底部提供**一键复制进程号（PID）**与**快捷 Kill** 按钮
+  - `kill [-9] <PID>`：安全结束单个或多个进程（默认 `SIGTERM`，支持 `-9` / `-f` 强制结束）
+  - `ports`：列出本机所有监听中的 TCP 端口与对应进程
+  - `ip`：查看局域网 IP、默认出口、网关、DNS、系统代理与公网 IP
+  - `sysinfo`：CPU、内存、磁盘、电池与开机时长速览
+  - `topcpu`：CPU 与内存占用 Top 10 进程
+  - `disk`：磁盘空间及 Xcode / Homebrew / npm / Docker 等常见开发缓存体积统计
+  - `devcheck`：一键检测 Git / Node / Python / Go / Rust / Docker 等开发工具版本
+- **自定义脚本**：支持导入本地 `.sh` / `.zsh` / `.bash` / `.py` 等脚本，支持命令行传参（如 `scripts deploy --env prod`），实时流式输出带 ANSI 与语义高亮的彩色日志。
+
+### 5. 剪贴板历史（`clipboard`）
+- 自动捕获文字与图片（PNG / TIFF / JPEG / GIF / HEIC），默认本地持久化保存 30 天、最多 50 条。
+- 支持关键词过滤，选中条目后自动切回原应用并粘贴完整内容。
+
+### 6. 离线中英词典（`translate`）与 JSON 编辑器（`json`）
+- **离线词典**：完全离线查词，自动识别中英方向，展示音标、释义与双语例句，无需 API Key（详见 [macOS/DICTIONARY.md](macOS/DICTIONARY.md)）。
+- **JSON 查看与编辑**：支持语法高亮、格式化美化、压缩、站内搜索（`⌘F`）以及侧边栏直接载入剪贴板内容。
+
+---
+
+## 默认快捷键
+
+所有快捷键均可在「设置 → 通用 → 快捷键」中自由录制、修改或新增任意「快捷键 → 预填文本」规则。
+
+| 快捷键 | 功能 | 说明 |
+| --- | --- | --- |
+| `⌘ Space` | 打开 / 隐藏助手 | 需在系统设置中关闭或修改聚焦搜索的同一快捷键 |
+| `⌥ A` | 截屏 | 立即进入全屏交互截屏与标注 |
+| `⌥ B` | 白板 | 打开 Markdown 文字 / 涂鸦白板 |
+| `⌥ S` | 本地脚本 | 打开脚本列表，支持输入脚本名与参数执行 |
+| `⌘ ⇧ T` | 快速查词 | 默认预填 `translate` 进入离线词典 |
+| `Esc` | 返回 / 收起 | 逐级退出当前视图并收起面板 |
+
+---
+
+## 系统权限说明
+
+- **屏幕录制**（用于截屏）：首次使用截屏时系统会提示授权，在「系统设置 → 隐私与安全性 → 屏幕录制」中开启 `PAS` 即可。
+- **辅助功能**（用于剪贴板历史自动粘贴）：若希望选中剪贴板条目后自动粘贴回原应用，请在「系统设置 → 隐私与安全性 → 辅助功能」中开启 `PAS`。
+
+---
 
 ## 项目结构
 
 ```text
-macOS/
-├── PersonalAssistant/          # SwiftUI App、服务、视图和资源
-├── PersonalAssistant.xcodeproj # Xcode 工程
-├── Scripts/                    # 本地词典构建脚本
-├── Tests/                      # 可独立运行的回归检查
-└── DICTIONARY.md               # 离线词典来源与许可
+.
+├── LICENSE
+├── README.md
+└── macOS/
+    ├── DICTIONARY.md                       # 离线词典数据来源与构建说明
+    ├── Design/
+    │   └── PAS-icon-source.png             # 应用图标源文件
+    ├── PersonalAssistant.xcodeproj/        # Xcode 工程（自动同步源码目录）
+    ├── PersonalAssistant/
+    │   ├── App/                            # 应用入口、菜单栏与启动器面板控制
+    │   ├── Models/                         # 数据模型与词典许可信息
+    │   ├── Services/                       # 截屏、白板、脚本执行、剪贴板、词典、快捷键、更新
+    │   ├── Views/                          # SwiftUI 界面与桌面悬浮窗
+    │   ├── Assets.xcassets/                # 应用图标资源
+    │   ├── Resources/                      # 词典许可与本地生成的 dictionary.sqlite
+    │   └── AssistantStore.swift            # 全局状态协调中心
+    ├── Scripts/
+    │   ├── build_dictionary.py             # 离线词典数据库构建脚本
+    │   ├── build_dmg.sh                    # Universal DMG 打包与签名校验脚本
+    │   └── publish_release.sh              # 版本递增、Sparkle 签名与 GitHub Release 发布脚本
+    └── Tests/                              # 可独立运行的 CLI 回归测试套件
 ```
 
-## 运行
+---
 
-用 Xcode 打开 `macOS/PersonalAssistant.xcodeproj`，选择 **My Mac** 后运行。首次使用请在「系统设置 → 键盘 → 键盘快捷键 → 聚焦」关闭或改掉系统的 `⌘ Space`，让本应用接管它。
+## 本地开发与构建
 
-自动粘贴测试请使用 Xcode 的 Debug 开发证书签名构建。Debug 使用 `com.ryven.personalassistant.debug`，DMG 的 Release 使用 `com.ryven.personalassistant`，因此它们会在「辅助功能」中作为两个独立应用分别授权一次。项目的 Debug 配置已指定开发团队；其他开发者需在 Signing & Capabilities 中选择自己的团队。临时签名构建的代码哈希会随重新编译变化，可能导致辅助功能权限开关已开启、系统却拒绝当前程序。首次从临时签名切换到开发证书签名时，需要重新授权辅助功能。
+### 环境要求
+- macOS 15.5+
+- Xcode 16+（支持 Swift 5 / SwiftUI / ScreenCaptureKit / Vision）
 
-也可以在终端进行仅用于编译检查的无签名 Debug 构建（不建议用来反复测试辅助功能权限）：
+### 1. 准备离线词典（可选）
+`dictionary.sqlite`（约 119 MB）未提交至 Git。如需启用离线词典，请参考 [macOS/DICTIONARY.md](macOS/DICTIONARY.md) 运行 `macOS/Scripts/build_dictionary.py` 生成。
 
+### 2. 使用 Xcode 运行
+打开 `macOS/PersonalAssistant.xcodeproj`，在 **Signing & Capabilities** 中选择你的开发团队，选择 **My Mac** 后运行即可。
+
+> Debug 构建使用 `com.ryven.personalassistant.debug`，Release DMG 使用 `com.ryven.personalassistant`，两者在系统隐私权限中相互独立。
+
+### 3. 命令行编译检查
 ```sh
 xcodebuild -project macOS/PersonalAssistant.xcodeproj \
   -scheme PersonalAssistant -configuration Debug \
-  -derivedDataPath /private/tmp/personal-assistant-build \
+  -derivedDataPath /tmp/personal-assistant-build \
   build CODE_SIGNING_ALLOWED=NO
 ```
 
-功能：
-
-- 菜单栏常驻与开机启动开关（macOS 26+）
-- 可录制和修改全局唤起快捷键（默认 `⌘ Space`）、Esc 关闭
-- 自动搜索和启动 `/Applications`、`/System/Applications` 中的 App
-- 四则运算（如 `18.5 * (3 + 2)`）
-- `translate 文本` 离线中英查词，提供词库音标和双语例句；详见 [离线词典说明](macOS/DICTIONARY.md)
-- `json` / `json { ... }` 美化和编辑 JSON
-- `clipboard` 剪贴板历史：自动记录文字和图片，默认持久化保存 30 天、最多 50 条；长文字仅在列表中折叠显示。通过快捷键从其他应用打开后，选择条目并点击或按回车，会自动回到原应用并粘贴完整内容。支持 PNG、TIFF、JPEG、GIF 与 HEIC 图片。输入 `clipboard 关键词` 可过滤历史，英文不区分大小写。
-- `scripts` 本地 Shell 脚本（默认快捷键 `⌥S`）：内置 `ip`（局域网/公网 IP）、`ports`（监听端口）、`sysinfo`（系统状态）、`topcpu`（高占用进程）、`disk`（磁盘与开发缓存）、`devcheck`（开发环境版本）6 个常用脚本，并支持选择本地文件添加自定义脚本，输入脚本名按回车即可执行，面板下方实时展示带 ANSI 与语义颜色区分的执行日志，支持停止、重跑与复制日志。
-- 可添加短命令别名，并为任意预填文本录制独立快捷键
-
-交互：失焦时面板会收起。插件快捷键再次打开同一插件会保留当前输入；若从插件状态改用 `⌘ Space` 打开，则会回到空的普通搜索。面板显示时再次按 `⌘ Space` 会收起。`Esc` 会逐级撤销输入、退出工具，最后收起面板。
-
-在“设置 → 插件 → 剪贴板”中可以关闭持久化、选择保留天数和最大条数，或只清空助手保存的历史（不会清空系统当前剪贴板）。
-
-在“设置 → 通用 → 快捷键”中可以录制主唤起快捷键，也能添加任意“快捷键 → 预填文本”规则。按下自定义快捷键会打开助手、填入文本并追加一个空格；例如为 `clipboard` 录制 `⌥C`，即可直接进入剪贴板插件。预填文本不必是插件命令，也可以是任意常用输入。录制时请使用至少一个 `⌘`、`⌥` 或 `⌃` 修饰键；发生系统或其他应用的冲突时，设置页会提示。
-
-## 离线词典资源
-
-`dictionary.sqlite` 是本地生成的约 119MB 数据文件，已被 Git 忽略，避免普通 Git 托管平台的单文件大小限制。克隆项目后如需启用离线翻译，请按 [词典说明](macOS/DICTIONARY.md) 运行构建脚本；应用运行时不需要网络。
-
-## 生成安装包
-
-本机具备词典资源后，可生成可拖拽安装的 DMG：
-
+### 4. 构建安装包与发布
 ```sh
+# 本地构建 Universal DMG（产物位于 dist/PAS.dmg）
 zsh macOS/Scripts/build_dmg.sh
+
+# 递增版本、Sparkle 签名并发布 GitHub Release
+zsh macOS/Scripts/publish_release.sh --patch --notes "更新说明"
 ```
 
-产物为 `dist/PersonalAssistant.dmg`。打开后，把 `PersonalAssistant.app` 拖到“应用程序”快捷方式即可安装。该脚本生成的是本机未签名、未公证版本；第一次打开如被系统拦截，请在“系统设置 → 隐私与安全性”确认打开。
+---
 
-## Git 约定
+## 致谢与开源许可
 
-`.gitignore` 已排除 Xcode 用户状态、构建产物、系统杂项和可再生的词典数据库。源码、工程文件、测试、词典构建脚本与许可说明会纳入版本控制。
+- 本项目源码采用 [MIT License](LICENSE) 开源。
+- 自动更新框架采用 [Sparkle](https://sparkle-project.org/)。
+- 离线词典数据来源与各自许可详见 [macOS/DICTIONARY.md](macOS/DICTIONARY.md) 及 [Dictionary-LICENSES.txt](macOS/PersonalAssistant/Resources/Dictionary-LICENSES.txt)。

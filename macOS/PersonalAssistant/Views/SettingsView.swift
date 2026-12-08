@@ -4,29 +4,33 @@ import SwiftUI
 
 struct SettingsView: View {
     private enum Destination: String, CaseIterable, Identifiable {
-        case general, translate, json, clipboard, scripts, whiteboard, screenshot
+        case general, shortcuts, customTools, screenshot, whiteboard, scripts, clipboard, translate, json
 
         var id: Self { self }
         var title: String {
             switch self {
             case .general: return "通用"
+            case .shortcuts: return "快捷键"
+            case .customTools: return "自定义工具"
+            case .screenshot: return "截屏"
+            case .whiteboard: return "白板"
+            case .scripts: return "脚本"
+            case .clipboard: return "剪贴板"
             case .translate: return "翻译"
             case .json: return "JSON"
-            case .clipboard: return "剪贴板"
-            case .scripts: return "脚本"
-            case .whiteboard: return "白板"
-            case .screenshot: return "截屏"
             }
         }
         var symbol: String {
             switch self {
             case .general: return "gearshape"
+            case .shortcuts: return "command"
+            case .customTools: return "wrench.and.screwdriver"
+            case .screenshot: return "camera.viewfinder"
+            case .whiteboard: return "square.and.pencil"
+            case .scripts: return "terminal"
+            case .clipboard: return "clipboard"
             case .translate: return "character.bubble"
             case .json: return "curlybraces"
-            case .clipboard: return "clipboard"
-            case .scripts: return "terminal"
-            case .whiteboard: return "square.and.pencil"
-            case .screenshot: return "camera.viewfinder"
             }
         }
     }
@@ -49,43 +53,61 @@ struct SettingsView: View {
         NavigationSplitView {
             List(selection: $selection) {
                 Section("应用") {
-                    Label(Destination.general.title, systemImage: Destination.general.symbol)
-                        .tag(Destination.general)
+                    ForEach([Destination.general, .shortcuts, .customTools]) { destination in
+                        Label(destination.title, systemImage: destination.symbol).tag(destination)
+                    }
                 }
                 Section("插件") {
-                    ForEach([Destination.translate, .json, .clipboard, .scripts, .whiteboard, .screenshot]) { destination in
+                    ForEach([Destination.screenshot, .whiteboard, .scripts, .clipboard, .translate, .json]) { destination in
                         Label(destination.title, systemImage: destination.symbol).tag(destination)
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 185, max: 220)
+            .navigationSplitViewColumnWidth(min: 165, ideal: 185, max: 215)
         } detail: {
             Group {
                 switch selection {
                 case .general: generalSettings
+                case .shortcuts: shortcutsSettings
+                case .customTools: customToolsSettings
+                case .screenshot: ScreenshotSettingsView(onStartCapture: { assistant.startScreenshot() })
+                case .whiteboard: WhiteboardSettingsView(store: assistant.whiteboard)
+                case .scripts: ScriptsSettingsView(runner: assistant.scripts)
+                case .clipboard: clipboardSettings
                 case .translate: translationSettings
                 case .json: jsonSettings
-                case .clipboard: clipboardSettings
-                case .scripts: ScriptsSettingsView(runner: assistant.scripts)
-                case .whiteboard: WhiteboardSettingsView(store: assistant.whiteboard)
-                case .screenshot: ScreenshotSettingsView(onStartCapture: { assistant.startScreenshot() })
                 }
             }
             .navigationTitle(selection.title)
-            .frame(minWidth: 500, minHeight: 430)
+            .frame(minWidth: 520, minHeight: 460)
         }
-        .frame(width: 760, height: 510)
+        .frame(width: 780, height: 540)
+        .background(SettingsWindowFrontmostAccessor())
         .onAppear { installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }
     }
 
+    // MARK: - General
+
     private var generalSettings: some View {
         Form {
-            Section("启动与唤起") {
+            Section("启动与行为") {
                 Toggle("登录时自动启动", isOn: $assistant.launchAtLogin)
-                Text("全局快捷键会在应用运行时生效；若与系统或其他应用重复，系统可能不会交给助手。")
+                Text("PAS 常驻菜单栏；按下主快捷键或从聚焦搜索打开 PAS 均可唤起主面板。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+
+            Section("默认网页搜索") {
+                Picker("未匹配到结果时使用", selection: webSearchEngineBinding) {
+                    ForEach(WebSearchEngine.allCases) { engine in
+                        Text(engine.displayName).tag(engine)
+                    }
+                }
+                .pickerStyle(.menu)
+                Text("在主搜索栏输入内容且未命中应用、计算或插件时，按回车会直接在默认浏览器中使用「\(assistant.webSearchEngine.displayName)」搜索。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Section("软件更新") {
                 HStack {
                     Text("当前版本")
@@ -95,79 +117,146 @@ struct SettingsView: View {
                         .monospaced()
                 }
                 Toggle("自动检查更新", isOn: $updater.automaticallyChecksForUpdates)
-                Button("立即检查更新…") {
-                    updater.checkForUpdates()
+                HStack {
+                    Button("立即检查更新…") {
+                        updater.checkForUpdates()
+                    }
+                    .disabled(!updater.canCheckForUpdates)
+                    Spacer()
                 }
-                .disabled(!updater.canCheckForUpdates)
             }
-            Section("快捷键") {
-                shortcutRow(title: "打开/隐藏助手", shortcut: assistant.launcherShortcut,
-                            isRecording: recordingTarget == .launcher) {
+        }
+        .formStyle(.grouped)
+        .padding(.horizontal, 12)
+    }
+
+    // MARK: - Shortcuts
+
+    private var shortcutsSettings: some View {
+        Form {
+            Section("主唤起快捷键") {
+                shortcutRow(
+                    title: "打开 / 隐藏助手",
+                    shortcut: assistant.launcherShortcut,
+                    isRecording: recordingTarget == .launcher
+                ) {
                     recordingTarget = .launcher
                 }
-                Text("默认是 ⌘ Space。请先在系统设置中关闭聚焦同一快捷键。")
+                Text("默认是 ⌘ Space。请先在「系统设置 → 键盘 → 键盘快捷键 → 聚焦」中关闭或修改同一快捷键。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section("插件与自定义快捷输入") {
+                Text("按下对应快捷键会直接进入插件（如 shot 立即截屏、board 打开白板、scripts 打开脚本），或填入指定预填文本并补一个空格。")
                     .font(.caption).foregroundStyle(.secondary)
 
-                Divider()
-                Text("自定义快捷输入")
-                    .font(.headline)
-                Text("按下快捷键会打开助手、填入以下文本并自动补一个空格。若文本是插件命令，例如 clipboard，会直接进入对应插件。")
-                    .font(.caption).foregroundStyle(.secondary)
                 ForEach(assistant.customShortcuts) { definition in
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack {
-                            shortcutRow(title: "快捷键", shortcut: definition,
-                                        isRecording: recordingTarget == .custom(definition.id)) {
-                                recordingTarget = .custom(definition.id)
-                            }
-                            Spacer()
-                            Button("移除", role: .destructive) { assistant.removeCustomShortcut(definition) }
+                    HStack(spacing: 10) {
+                        Button {
+                            recordingTarget = .custom(definition.id)
+                        } label: {
+                            Text(recordingTarget == .custom(definition.id) ? "请按快捷键…" : definition.displayText)
+                                .monospaced()
+                                .frame(minWidth: 96)
                         }
-                        TextField("预填文本，例如 clipboard 或 开始记录", text: customShortcutPrefillBinding(definition))
+                        .buttonStyle(.bordered)
+                        .tint(recordingTarget == .custom(definition.id) ? .accentColor : nil)
+
+                        TextField("预填命令或文本，例如 shot / board / clipboard", text: customShortcutPrefillBinding(definition))
+                            .textFieldStyle(.roundedBorder)
+
+                        Button(role: .destructive) {
+                            assistant.removeCustomShortcut(definition)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("移除此快捷键")
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 2)
                 }
-                Button("添加快捷键") { assistant.addCustomShortcut() }
+
+                HStack {
+                    Button {
+                        assistant.addCustomShortcut()
+                    } label: {
+                        Label("添加快捷键", systemImage: "plus")
+                    }
+                    Spacer()
+                    if recordingTarget != nil {
+                        Text("按 Esc 取消录制")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 if let error = assistant.shortcutError {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.orange)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                 }
             }
-            Section("新增自定义工具") {
-                TextField("命令，例如 en", text: $command)
-                TextField("显示名称", text: $title)
-                Picker("功能", selection: $kind) {
+        }
+        .formStyle(.grouped)
+        .padding(.horizontal, 12)
+    }
+
+    // MARK: - Custom Tools
+
+    private var customToolsSettings: some View {
+        Form {
+            Section("新增命令别名") {
+                TextField("触发命令，例如 en / s / wb", text: $command)
+                TextField("显示名称（可选）", text: $title)
+                Picker("绑定功能", selection: $kind) {
                     Text("翻译").tag(AssistantTool.Kind.translate)
-                    Text("JSON 编辑").tag(AssistantTool.Kind.json)
-                    Text("剪贴板").tag(AssistantTool.Kind.clipboard)
-                    Text("脚本").tag(AssistantTool.Kind.scripts)
+                    Text("JSON 查看与编辑").tag(AssistantTool.Kind.json)
+                    Text("剪贴板历史").tag(AssistantTool.Kind.clipboard)
+                    Text("本地脚本").tag(AssistantTool.Kind.scripts)
                     Text("白板").tag(AssistantTool.Kind.whiteboard)
                     Text("截屏").tag(AssistantTool.Kind.screenshot)
-                }.pickerStyle(.segmented)
-                Button("添加") {
+                }
+                .pickerStyle(.menu)
+                Button("添加自定义工具") {
                     assistant.addCustomTool(command: command, title: title, kind: kind)
                     command = ""
                     title = ""
-                }.disabled(command.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                .disabled(command.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            if !assistant.customTools.isEmpty {
-                Section("自定义工具") {
+
+            Section("已添加的自定义工具（\(assistant.customTools.count)）") {
+                if assistant.customTools.isEmpty {
+                    Text("尚未添加自定义命令别名。你可以在上方为常用插件绑定更短的触发命令。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
                     ForEach(assistant.customTools) { tool in
-                        HStack {
-                            Text(tool.command).monospaced()
+                        HStack(spacing: 10) {
+                            Image(systemName: tool.symbol)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18)
+                            Text(tool.command)
+                                .fontWeight(.medium)
+                                .monospaced()
                             Text(tool.title)
+                                .foregroundStyle(.secondary)
                             Spacer()
                             Button("移除", role: .destructive) {
                                 assistant.customTools.removeAll { $0.id == tool.id }
                             }
+                            .controlSize(.small)
                         }
+                        .padding(.vertical, 2)
                     }
                 }
             }
         }
         .formStyle(.grouped)
-        .padding(20)
+        .padding(.horizontal, 12)
     }
+
+    // MARK: - Plugin Settings
 
     private var translationSettings: some View {
         Form {
@@ -181,19 +270,19 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(20)
+        .padding(.horizontal, 12)
     }
 
     private var jsonSettings: some View {
         Form {
             Section("JSON 查看与编辑") {
-                Text("输入 json + 空格后粘贴 JSON，即可在编辑器中格式化、查看和修改。")
+                Text("输入 json + 空格后粘贴 JSON，即可在编辑器中格式化、压缩、搜索和修改。")
                 Text("JSON 内容仅在当前编辑会话中处理，不会上传网络。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-        .padding(20)
+        .padding(.horizontal, 12)
     }
 
     private var clipboardSettings: some View {
@@ -229,16 +318,30 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(20)
+        .padding(.horizontal, 12)
     }
 
-    private func shortcutRow(title: String, shortcut: ShortcutDefinition, isRecording: Bool,
-                             action: @escaping () -> Void) -> some View {
+    // MARK: - Helpers
+
+    private var webSearchEngineBinding: Binding<WebSearchEngine> {
+        Binding(
+            get: { assistant.webSearchEngine },
+            set: { assistant.webSearchEngine = $0 }
+        )
+    }
+
+    private func shortcutRow(
+        title: String,
+        shortcut: ShortcutDefinition,
+        isRecording: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
         HStack {
             Text(title)
             Spacer()
             Button(action: action) {
                 Text(isRecording ? "请按快捷键…" : shortcut.displayText)
+                    .monospaced()
                     .frame(minWidth: 112)
             }
             .buttonStyle(.bordered)
@@ -288,14 +391,39 @@ struct SettingsView: View {
     }
 }
 
+/// Ensures the Settings window always activates and comes to the very front
+/// even though PAS runs as a menu-bar `.accessory` app.
+private struct SettingsWindowFrontmostAccessor: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            Self.bringToFront(view.window)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            Self.bringToFront(nsView.window)
+        }
+    }
+
+    private static func bringToFront(_ window: NSWindow?) {
+        guard let window else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+    }
+}
+
 private struct ScriptsSettingsView: View {
     @ObservedObject var runner: ScriptRunner
 
     var body: some View {
         Form {
             Section("本地 Shell 脚本") {
-                Text("输入 scripts + 空格或按默认快捷键 ⌥S 打开脚本工具，输入脚本文件名并按回车即可执行，日志将在面板下方实时彩色展示。")
-                Text("快捷键可在“通用 → 快捷键”中自定义修改。")
+                Text("输入 scripts + 空格或按默认快捷键 ⌥S 打开脚本工具，输入脚本文件名（支持空格后附加参数）按回车即可执行，日志实时彩色展示。")
+                Text("快捷键可在“应用 → 快捷键”中自定义修改。")
                     .font(.caption).foregroundStyle(.secondary)
                 Button {
                     runner.pickScriptsFromPanel()
@@ -382,7 +510,7 @@ private struct ScriptsSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(20)
+        .padding(.horizontal, 12)
     }
 }
 
@@ -392,8 +520,8 @@ private struct WhiteboardSettingsView: View {
     var body: some View {
         Form {
             Section("白板") {
-                Text("输入 board + 空格或按默认快捷键 ⌥B 打开白板，支持文字与涂鸦两种模式，适合临时记下内容、粘贴查看细节或随手草图。")
-                Text("点击右上角「刷新」（⌘R）会将当前内容自动归档到左侧历史抽屉（⌘\\）并开启空白白板；快捷键可在“通用 → 快捷键”中自定义。")
+                Text("输入 board + 空格或按默认快捷键 ⌥B 打开白板，支持 Markdown 文字（实时高亮与 ⌘E 渲染预览）与涂鸦画板两种模式。")
+                Text("点击右上角「刷新」（⌘R）会将当前内容自动归档到左侧历史抽屉（⌘\\）并开启空白白板；快捷键可在“应用 → 快捷键”中自定义。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("历史记录管理") {
@@ -413,7 +541,7 @@ private struct WhiteboardSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(20)
+        .padding(.horizontal, 12)
     }
 }
 
@@ -426,8 +554,8 @@ private struct ScreenshotSettingsView: View {
     var body: some View {
         Form {
             Section("截屏与桌面悬浮") {
-                Text("按默认快捷键 ⌥A、或在启动器中输入 shot / 截屏即可立即截屏。支持自动识别窗口、自由框选、取色（C）、矩形/椭圆/箭头/画笔/马赛克/文字标注、OCR 文字识别，以及一键悬浮置顶到桌面（P）。")
-                Text("悬浮窗支持拖拽移动、滚轮缩放、切换透明度、双击复制图片、右键菜单及 Esc 关闭。")
+                Text("按默认快捷键 ⌥A、或在启动器中输入 shot / 截屏即可立即截屏。支持自动锁定窗口、自由框选、取色（C）、矩形/椭圆/箭头/画笔/马赛克/文字标注、离线 OCR 文字识别，以及一键悬浮置顶到桌面（P）。")
+                Text("悬浮窗支持拖拽移动、滚轮/双指捏合缩放、悬停按钮缩放与透明度调节、双击复制及 Esc 关闭。")
                     .font(.caption).foregroundStyle(.secondary)
                 Button {
                     onStartCapture()
@@ -465,7 +593,7 @@ private struct ScreenshotSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(20)
+        .padding(.horizontal, 12)
         .onAppear {
             hasPermission = ScreenshotService.hasScreenRecordingPermission
         }

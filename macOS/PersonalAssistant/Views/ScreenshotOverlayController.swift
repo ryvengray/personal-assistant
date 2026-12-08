@@ -24,11 +24,16 @@ final class ScreenshotOverlayController {
         isCapturing = true
 
         // Hide the launcher first so it does not appear in the screenshot.
-        LauncherPanelController.shared.hidePreservingState()
+        let wasLauncherVisible = LauncherPanelController.shared.isPresented
+        if wasLauncherVisible {
+            LauncherPanelController.shared.hidePreservingState()
+        }
 
         Task { @MainActor [weak self] in
-            // Give WindowServer one brief beat to remove the launcher panel before capturing.
-            try? await Task.sleep(for: .milliseconds(90))
+            if wasLauncherVisible {
+                // Give WindowServer one brief beat to remove the launcher panel before capturing.
+                try? await Task.sleep(for: .milliseconds(60))
+            }
             guard let self else { return }
             defer { self.isCapturing = false }
 
@@ -429,7 +434,8 @@ private struct ScreenshotOverlayView: View {
                 if let cutout, cutout.width >= 2, cutout.height >= 2 {
                     maskPath.addRect(cutout)
                 }
-                context.fill(maskPath, with: .color(Color.black.opacity(0.36)), style: FillStyle(eoFill: true))
+                let maskOpacity = model.hasSelection ? 0.60 : 0.48
+                context.fill(maskPath, with: .color(Color.black.opacity(maskOpacity)), style: FillStyle(eoFill: true))
 
                 // Render committed & live annotations clipped inside selection
                 if let selection = model.selectionRect {
@@ -443,26 +449,10 @@ private struct ScreenshotOverlayView: View {
                         }
                     }
 
-                    // Selection border
-                    context.stroke(
-                        Path(selection),
-                        with: .color(accentBlue),
-                        lineWidth: 1.5
-                    )
-
-                    // 8 resize handles
-                    for handle in ResizeHandle.allCases {
-                        let p = handle.point(in: selection)
-                        let dotRect = CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)
-                        context.fill(Path(ellipseIn: dotRect), with: .color(.white))
-                        context.stroke(Path(ellipseIn: dotRect), with: .color(accentBlue), lineWidth: 1.5)
-                    }
+                    // Geek HUD selection frame: soft neon glow + crisp hairline + L-shaped corner brackets + edge grips
+                    drawGeekSelectionFrame(selection, isActiveDrag: isDraggingSelection, in: &context)
                 } else if let hoverWin = model.hoveredWindow {
-                    context.stroke(
-                        Path(hoverWin.rect),
-                        with: .color(accentBlue.opacity(0.9)),
-                        lineWidth: 2
-                    )
+                    drawGeekHoverFrame(hoverWin.rect, in: &context)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -471,8 +461,10 @@ private struct ScreenshotOverlayView: View {
                 switch phase {
                 case .active(let loc):
                     model.updateHover(at: loc)
+                    updateCursor(at: loc)
                 case .ended:
                     model.updateHover(at: nil)
+                    NSCursor.arrow.set()
                 }
             }
             .gesture(mainDragGesture(bounds: CGRect(origin: .zero, size: size)))
@@ -539,6 +531,9 @@ private struct ScreenshotOverlayView: View {
 
                 if dragMode == nil {
                     dragMode = resolveDragMode(start: start)
+                    if case .moving = dragMode {
+                        NSCursor.closedHand.set()
+                    }
                     if case .annotating = dragMode, model.activeTool == .pen {
                         livePenPoints = [start]
                     }
@@ -577,6 +572,7 @@ private struct ScreenshotOverlayView: View {
                     dragMode = nil
                     liveAnnotation = nil
                     livePenPoints = []
+                    updateCursor(at: value.location)
                 }
                 guard let mode = dragMode else { return }
                 switch mode {
@@ -702,16 +698,194 @@ private struct ScreenshotOverlayView: View {
     private func dimensionBadge(for rect: CGRect) -> some View {
         let w = Int(rect.width.rounded())
         let h = Int(rect.height.rounded())
-        let yPos = rect.minY >= 34 ? rect.minY - 16 : rect.minY + 16
-        let xPos = min(max(rect.minX + 46, 52), model.captured.screenSize.width - 52)
-        return Text("\(w) × \(h)")
-            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.95))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.88), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
-            .position(x: xPos, y: yPos)
+        let isMovingOrResizing: Bool = {
+            switch dragMode {
+            case .moving, .resizing, .creating: return true
+            default: return false
+            }
+        }()
+        let yPos = rect.minY >= 36 ? rect.minY - 18 : rect.minY + 18
+        let halfW: CGFloat = isMovingOrResizing ? 92 : 54
+        let xPos = min(max(rect.minX + halfW, halfW + 8), model.captured.screenSize.width - halfW - 8)
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(isMovingOrResizing ? accentMint : accentBlue)
+                .frame(width: 5.5, height: 5.5)
+                .shadow(color: (isMovingOrResizing ? accentMint : accentBlue).opacity(0.85), radius: 3)
+            Text("\(w) × \(h)")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.96))
+            if isMovingOrResizing {
+                Text("X:\(Int(rect.minX.rounded())) Y:\(Int(rect.minY.rounded()))")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color(red: 0.45, green: 0.88, blue: 0.96).opacity(0.9))
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(Color(red: 0.055, green: 0.065, blue: 0.095).opacity(0.92), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(
+                    (isMovingOrResizing ? accentMint : accentBlue).opacity(0.55),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: accentBlue.opacity(0.22), radius: 8, y: 2)
+        .position(x: xPos, y: yPos)
+    }
+
+    private func drawGeekSelectionFrame(_ rect: CGRect, isActiveDrag: Bool, in context: inout GraphicsContext) {
+        let neonCyan = Color(red: 0.30, green: 0.86, blue: 1.0)
+        let neonMint = Color(red: 0.32, green: 0.94, blue: 0.78)
+        let primaryColor = isActiveDrag ? neonMint : neonCyan
+
+        // 1. Soft outer neon halo
+        context.stroke(
+            Path(rect),
+            with: .color(primaryColor.opacity(isActiveDrag ? 0.34 : 0.22)),
+            lineWidth: 5
+        )
+
+        // 2. Crisp precision hairline frame
+        context.stroke(
+            Path(rect),
+            with: .color(primaryColor.opacity(0.92)),
+            lineWidth: 1
+        )
+
+        // 3. Subtle rule-of-thirds & center reticle guides while actively dragging/resizing
+        if isActiveDrag && rect.width >= 60 && rect.height >= 60 {
+            var grid = Path()
+            let x1 = rect.minX + rect.width / 3
+            let x2 = rect.minX + rect.width * 2 / 3
+            let y1 = rect.minY + rect.height / 3
+            let y2 = rect.minY + rect.height * 2 / 3
+            grid.move(to: CGPoint(x: x1, y: rect.minY)); grid.addLine(to: CGPoint(x: x1, y: rect.maxY))
+            grid.move(to: CGPoint(x: x2, y: rect.minY)); grid.addLine(to: CGPoint(x: x2, y: rect.maxY))
+            grid.move(to: CGPoint(x: rect.minX, y: y1)); grid.addLine(to: CGPoint(x: rect.maxX, y: y1))
+            grid.move(to: CGPoint(x: rect.minX, y: y2)); grid.addLine(to: CGPoint(x: rect.maxX, y: y2))
+            context.stroke(
+                grid,
+                with: .color(primaryColor.opacity(0.20)),
+                style: StrokeStyle(lineWidth: 0.75, dash: [4, 4])
+            )
+        }
+
+        // 4. Precision L-shaped viewfinder corner brackets
+        let arm = min(14, max(6, min(rect.width, rect.height) * 0.25))
+        var brackets = Path()
+        // Top-left
+        brackets.move(to: CGPoint(x: rect.minX, y: rect.minY + arm))
+        brackets.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        brackets.addLine(to: CGPoint(x: rect.minX + arm, y: rect.minY))
+        // Top-right
+        brackets.move(to: CGPoint(x: rect.maxX - arm, y: rect.minY))
+        brackets.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        brackets.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + arm))
+        // Bottom-right
+        brackets.move(to: CGPoint(x: rect.maxX, y: rect.maxY - arm))
+        brackets.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        brackets.addLine(to: CGPoint(x: rect.maxX - arm, y: rect.maxY))
+        // Bottom-left
+        brackets.move(to: CGPoint(x: rect.minX + arm, y: rect.maxY))
+        brackets.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        brackets.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - arm))
+
+        context.stroke(
+            brackets,
+            with: .color(neonMint.opacity(0.98)),
+            style: StrokeStyle(lineWidth: 2.5, lineCap: .square, lineJoin: .miter)
+        )
+
+        // 5. Sleek micro-pill grips on the 4 edge midpoints
+        if rect.width >= 36 && rect.height >= 36 {
+            let gripLen: CGFloat = 14
+            let gripThick: CGFloat = 3
+            let edgeRects = [
+                CGRect(x: rect.midX - gripLen / 2, y: rect.minY - gripThick / 2, width: gripLen, height: gripThick),
+                CGRect(x: rect.midX - gripLen / 2, y: rect.maxY - gripThick / 2, width: gripLen, height: gripThick),
+                CGRect(x: rect.minX - gripThick / 2, y: rect.midY - gripLen / 2, width: gripThick, height: gripLen),
+                CGRect(x: rect.maxX - gripThick / 2, y: rect.midY - gripLen / 2, width: gripThick, height: gripLen)
+            ]
+            for grip in edgeRects {
+                let pill = Path(roundedRect: grip, cornerRadius: 1.5)
+                context.fill(pill, with: .color(.white.opacity(0.92)))
+                context.stroke(pill, with: .color(primaryColor.opacity(0.85)), lineWidth: 0.75)
+            }
+        }
+    }
+
+    private func drawGeekHoverFrame(_ rect: CGRect, in context: inout GraphicsContext) {
+        let neonCyan = Color(red: 0.30, green: 0.86, blue: 1.0)
+        // Soft halo + dashed lock-on border
+        context.stroke(Path(rect), with: .color(neonCyan.opacity(0.20)), lineWidth: 5)
+        context.stroke(
+            Path(rect),
+            with: .color(neonCyan.opacity(0.88)),
+            style: StrokeStyle(lineWidth: 1.25, dash: [7, 4])
+        )
+
+        // Corner lock-on brackets
+        let arm = min(16, max(8, min(rect.width, rect.height) * 0.18))
+        var brackets = Path()
+        brackets.move(to: CGPoint(x: rect.minX, y: rect.minY + arm))
+        brackets.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        brackets.addLine(to: CGPoint(x: rect.minX + arm, y: rect.minY))
+
+        brackets.move(to: CGPoint(x: rect.maxX - arm, y: rect.minY))
+        brackets.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        brackets.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + arm))
+
+        brackets.move(to: CGPoint(x: rect.maxX, y: rect.maxY - arm))
+        brackets.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        brackets.addLine(to: CGPoint(x: rect.maxX - arm, y: rect.maxY))
+
+        brackets.move(to: CGPoint(x: rect.minX + arm, y: rect.maxY))
+        brackets.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        brackets.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - arm))
+
+        context.stroke(
+            brackets,
+            with: .color(neonCyan),
+            style: StrokeStyle(lineWidth: 2.5, lineCap: .square, lineJoin: .miter)
+        )
+    }
+
+    private func updateCursor(at point: CGPoint) {
+        if case .moving = dragMode {
+            NSCursor.closedHand.set()
+            return
+        }
+        guard let rect = model.selectionRect, rect.width >= 4, rect.height >= 4 else {
+            NSCursor.crosshair.set()
+            return
+        }
+        for handle in ResizeHandle.allCases {
+            let hp = handle.point(in: rect)
+            if hypot(point.x - hp.x, point.y - hp.y) <= 10 {
+                switch handle {
+                case .left, .right:
+                    NSCursor.resizeLeftRight.set()
+                case .top, .bottom:
+                    NSCursor.resizeUpDown.set()
+                case .topLeft, .topRight, .bottomLeft, .bottomRight:
+                    NSCursor.crosshair.set()
+                }
+                return
+            }
+        }
+        if rect.contains(point) {
+            if model.activeTool == .select {
+                NSCursor.openHand.set()
+            } else if model.activeTool == .text {
+                NSCursor.iBeam.set()
+            } else {
+                NSCursor.crosshair.set()
+            }
+        } else {
+            NSCursor.crosshair.set()
+        }
     }
 
     private func inlineTextEditor(at origin: CGPoint) -> some View {

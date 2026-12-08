@@ -1,17 +1,72 @@
 import AppKit
 
+enum WebSearchEngine: String, CaseIterable, Identifiable, Codable {
+    case google
+    case baidu
+    case bing
+    case duckduckgo
+    case github
+
+    var id: Self { self }
+
+    var displayName: String {
+        switch self {
+        case .google: return "Google"
+        case .baidu: return "百度"
+        case .bing: return "必应"
+        case .duckduckgo: return "DuckDuckGo"
+        case .github: return "GitHub"
+        }
+    }
+
+    var searchLabel: String {
+        switch self {
+        case .google: return "Google 搜索"
+        case .baidu: return "百度搜索"
+        case .bing: return "必应搜索"
+        case .duckduckgo: return "DuckDuckGo 搜索"
+        case .github: return "GitHub 搜索"
+        }
+    }
+
+    func searchURL(for query: String) -> URL? {
+        let baseURL: String
+        let queryParam: String
+        switch self {
+        case .google:
+            baseURL = "https://www.google.com/search"
+            queryParam = "q"
+        case .baidu:
+            baseURL = "https://www.baidu.com/s"
+            queryParam = "wd"
+        case .bing:
+            baseURL = "https://www.bing.com/search"
+            queryParam = "q"
+        case .duckduckgo:
+            baseURL = "https://duckduckgo.com/"
+            queryParam = "q"
+        case .github:
+            baseURL = "https://github.com/search"
+            queryParam = "q"
+        }
+        var components = URLComponents(string: baseURL)
+        components?.queryItems = [URLQueryItem(name: queryParam, value: query)]
+        return components?.url
+    }
+}
+
 enum AssistantItem: Identifiable {
     case tool(AssistantTool)
     case application(InstalledApp)
     case calculation(String)
-    case webSearch(String)
+    case webSearch(query: String, engine: WebSearchEngine)
 
     var id: String {
         switch self {
         case .tool(let tool): return "tool-\(tool.id)"
         case .application(let app): return "app-\(app.url.path)"
         case .calculation(let value): return "calc-\(value)"
-        case .webSearch(let query): return "web-search-\(query)"
+        case .webSearch(let query, let engine): return "web-search-\(engine.rawValue)-\(query)"
         }
     }
 
@@ -20,7 +75,7 @@ enum AssistantItem: Identifiable {
         case .tool(let tool): return tool.title
         case .application(let app): return app.name
         case .calculation(let value): return value
-        case .webSearch(let query): return "Google 搜索“\(query)”"
+        case .webSearch(let query, let engine): return "\(engine.searchLabel)“\(query)”"
         }
     }
 
@@ -29,7 +84,7 @@ enum AssistantItem: Identifiable {
         case .tool(let tool): return tool.hint
         case .application(let app): return app.url.path
         case .calculation: return "计算结果"
-        case .webSearch: return "在默认浏览器中搜索"
+        case .webSearch(_, let engine): return "在默认浏览器中使用 \(engine.displayName) 搜索"
         }
     }
 
@@ -38,7 +93,7 @@ enum AssistantItem: Identifiable {
         case .tool(let tool): return NSImage(systemSymbolName: tool.symbol, accessibilityDescription: tool.title)
         case .application(let app): return app.icon
         case .calculation: return NSImage(systemSymbolName: "function", accessibilityDescription: "计算")
-        case .webSearch: return NSImage(systemSymbolName: "globe", accessibilityDescription: "Google 搜索")
+        case .webSearch(_, let engine): return NSImage(systemSymbolName: "globe", accessibilityDescription: engine.searchLabel)
         }
     }
 }

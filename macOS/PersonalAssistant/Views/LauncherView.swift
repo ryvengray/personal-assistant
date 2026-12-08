@@ -138,7 +138,7 @@ struct LauncherView: View {
         case .tool(let tool): return tool.command
         case .application(let app): return app.name
         case .calculation(let result): return result
-        case .webSearch(let query): return "Google 搜索“\(query)”"
+        case .webSearch(let query, let engine): return "\(engine.searchLabel)“\(query)”"
         }
     }
 

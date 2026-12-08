@@ -61,6 +61,14 @@ private final class PinnedPanel: NSPanel {
         }
     }
 
+    override func magnify(with event: NSEvent) {
+        if abs(event.magnification) > 0.001 {
+            onScrollZoom?(1.0 + event.magnification)
+        } else {
+            super.magnify(with: event)
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
         if onKeyAction?(event) == true {
             return
@@ -164,7 +172,8 @@ private final class PinnedScreenshotWindowController {
         panel.hidesOnDeactivate = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isMovableByWindowBackground = true
+        panel.isMovable = true
+        panel.isMovableByWindowBackground = false
         panel.isReleasedWhenClosed = false
         panel.contentView = host
 
@@ -320,6 +329,7 @@ private struct PinnedScreenshotView: View {
     let onCloseAll: () -> Void
 
     @State private var isHovered = false
+    @State private var isDragging = false
 
     var body: some View {
         ZStack {
@@ -332,16 +342,31 @@ private struct PinnedScreenshotView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .stroke(
-                            isHovered
-                                ? Color(red: 0.44, green: 0.78, blue: 1.0).opacity(0.75)
-                                : Color.white.opacity(0.24),
-                            lineWidth: isHovered ? 1.5 : 1
+                            isDragging
+                                ? Color(red: 0.44, green: 0.78, blue: 1.0).opacity(0.95)
+                                : (isHovered
+                                    ? Color(red: 0.44, green: 0.78, blue: 1.0).opacity(0.75)
+                                    : Color.white.opacity(0.24)),
+                            lineWidth: isDragging ? 2 : (isHovered ? 1.5 : 1)
                         )
                 )
-                .shadow(color: .black.opacity(0.45), radius: 14, y: 5)
-                .onTapGesture(count: 2) {
-                    onCopy()
+                .shadow(
+                    color: .black.opacity(isDragging ? 0.58 : 0.45),
+                    radius: isDragging ? 20 : 14,
+                    y: isDragging ? 9 : 5
+                )
+                .scaleEffect(isDragging ? 1.008 : 1.0)
+                .animation(.easeOut(duration: 0.12), value: isDragging)
+                .allowsHitTesting(false)
+
+            // Native AppKit drag & double-click surface underneath the hover HUD buttons.
+            PinnedDragSurface(
+                onDoubleClick: onCopy,
+                onDragStateChange: { dragging in
+                    isDragging = dragging
                 }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             // Toast pill
             if let toast = state.toast {
@@ -357,8 +382,8 @@ private struct PinnedScreenshotView: View {
                     .allowsHitTesting(false)
             }
 
-            // Hover-revealed glass HUD
-            if isHovered {
+            // Hover-revealed glass HUD (hidden while dragging for a clean lift feel)
+            if isHovered && !isDragging {
                 VStack {
                     HStack {
                         Spacer()
@@ -415,18 +440,40 @@ private struct PinnedScreenshotView: View {
     }
 
     private var hoverControlBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
+            Button {
+                onSetScale(state.scale / 1.15)
+            } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .frame(width: 20, height: 22)
+            }
+            .buttonStyle(.plain)
+            .help("缩小 (⌘- / 滚轮 / 双指捏合)")
+
             Button {
                 onSetScale(1.0)
             } label: {
                 Text("\(Int((state.scale * 100).rounded()))%")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.88))
-                    .padding(.horizontal, 6)
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 4)
                     .padding(.vertical, 3.5)
             }
             .buttonStyle(.plain)
-            .help("恢复 100% 原始大小（滚轮可缩放）")
+            .help("恢复 100% 原始大小 (⌘0)")
+
+            Button {
+                onSetScale(state.scale * 1.15)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .frame(width: 20, height: 22)
+            }
+            .buttonStyle(.plain)
+            .help("放大 (⌘+ / 滚轮 / 双指捏合)")
 
             Divider().frame(height: 12).overlay(Color.white.opacity(0.16))
 
@@ -477,5 +524,49 @@ private struct PinnedScreenshotView: View {
         .background(Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.88), in: Capsule())
         .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
         .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+    }
+}
+
+private struct PinnedDragSurface: NSViewRepresentable {
+    let onDoubleClick: () -> Void
+    let onDragStateChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> DragNSView {
+        let view = DragNSView()
+        view.onDoubleClick = onDoubleClick
+        view.onDragStateChange = onDragStateChange
+        return view
+    }
+
+    func updateNSView(_ nsView: DragNSView, context: Context) {
+        nsView.onDoubleClick = onDoubleClick
+        nsView.onDragStateChange = onDragStateChange
+        nsView.window?.invalidateCursorRects(for: nsView)
+    }
+
+    final class DragNSView: NSView {
+        var onDoubleClick: (() -> Void)?
+        var onDragStateChange: ((Bool) -> Void)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            true
+        }
+
+        override func resetCursorRects() {
+            super.resetCursorRects()
+            addCursorRect(bounds, cursor: .openHand)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                onDoubleClick?()
+                return
+            }
+            onDragStateChange?(true)
+            NSCursor.closedHand.push()
+            window?.performDrag(with: event)
+            NSCursor.pop()
+            onDragStateChange?(false)
+        }
     }
 }
