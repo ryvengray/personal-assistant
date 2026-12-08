@@ -30,6 +30,50 @@
 
 ---
 
+## 界面预览
+
+<p align="center">
+  <img src="docs/screenshots/launcher.jpg" width="680" alt="主搜索框 · Liquid Glass 液态玻璃" />
+  <br />
+  <sub>原生 macOS Liquid Glass 液态玻璃主搜索栏（支持位置记忆与默认搜索引擎配置）</sub>
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/translate.jpg" alt="离线中英词典" />
+      <br />
+      <sub><b>离线中英词典</b> · 音标、释义与双语例句</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/clipboard.jpg" alt="剪贴板历史" />
+      <br />
+      <sub><b>剪贴板历史</b> · 文字与图片持久化、一键回填粘贴</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/scripts.jpg" alt="本地 Shell 脚本" />
+      <br />
+      <sub><b>本地 Shell 脚本</b> · 内置 8 个工具脚本与彩色实时日志</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/whiteboard.jpg" alt="白板与涂鸦" />
+      <br />
+      <sub><b>白板（Markdown / 涂鸦）</b> · 刷新归档与左侧历史抽屉</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="docs/screenshots/json.jpg" width="680" alt="JSON 查看与编辑" />
+      <br />
+      <sub><b>JSON 查看与编辑</b> · 语法高亮、格式化、压缩与剪贴板侧栏快速载入</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 核心功能
 
 ### 1. 快速启动与计算
@@ -98,6 +142,8 @@
 .
 ├── LICENSE
 ├── README.md
+├── docs/
+│   └── screenshots/                        # README 展示截图
 └── macOS/
     ├── DICTIONARY.md                       # 离线词典数据来源与构建说明
     ├── Design/
