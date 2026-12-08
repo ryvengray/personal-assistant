@@ -44,10 +44,10 @@ struct WhiteboardView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 0.056, green: 0.060, blue: 0.078), in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 16))
         .overlay(
             RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.white.opacity(0.09), lineWidth: 1)
+                .stroke(Color.white.opacity(0.11), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .padding(10)

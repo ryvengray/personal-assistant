@@ -5,35 +5,56 @@ struct LauncherView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(spacing: 8) {
+        launcherBody
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(Color.clear)
+            .containerBackground(.clear, for: .window)
+            .preferredColorScheme(.dark)
+            .onAppear { if !assistant.isWhiteboardToolActive { focused = true } }
+            .onChange(of: assistant.focusRequest) {
+                if !assistant.isWhiteboardToolActive {
+                    focused = true
+                }
+            }
+            .onChange(of: assistant.query) { assistant.selectedIndex = 0 }
+            .sheet(isPresented: Binding(get: { assistant.jsonToEdit != nil }, set: { if !$0 { assistant.jsonToEdit = nil } })) { JSONEditorView(text: assistant.jsonToEdit ?? "") }
+            .alert("Personal Assistant", isPresented: Binding(get: { assistant.error != nil }, set: { if !$0 { assistant.error = nil } })) {
+                if assistant.shouldOpenAccessibilitySettings {
+                    Button("打开辅助功能设置") { assistant.openAccessibilitySettings() }
+                }
+                if assistant.shouldOpenScreenRecordingSettings {
+                    Button("打开屏幕录制设置") { assistant.openScreenRecordingSettings() }
+                }
+                Button((assistant.shouldOpenAccessibilitySettings || assistant.shouldOpenScreenRecordingSettings) ? "稍后" : "好", role: .cancel) {
+                    assistant.shouldOpenAccessibilitySettings = false
+                    assistant.shouldOpenScreenRecordingSettings = false
+                }
+            } message: { Text(assistant.error ?? "") }
+    }
+
+    @ViewBuilder
+    private var launcherBody: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: 10) {
+                VStack(spacing: 10) {
+                    searchBar
+                    contentPanel
+                }
+            }
+        } else {
+            VStack(spacing: 10) {
+                searchBar
+                contentPanel
+            }
+        }
+        #else
+        VStack(spacing: 10) {
             searchBar
             contentPanel
         }
-        .padding(8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color.clear)
-        .containerBackground(.clear, for: .window)
-        .preferredColorScheme(.dark)
-        .onAppear { if !assistant.isWhiteboardToolActive { focused = true } }
-        .onChange(of: assistant.focusRequest) {
-            if !assistant.isWhiteboardToolActive {
-                focused = true
-            }
-        }
-        .onChange(of: assistant.query) { assistant.selectedIndex = 0 }
-        .sheet(isPresented: Binding(get: { assistant.jsonToEdit != nil }, set: { if !$0 { assistant.jsonToEdit = nil } })) { JSONEditorView(text: assistant.jsonToEdit ?? "") }
-        .alert("Personal Assistant", isPresented: Binding(get: { assistant.error != nil }, set: { if !$0 { assistant.error = nil } })) {
-            if assistant.shouldOpenAccessibilitySettings {
-                Button("打开辅助功能设置") { assistant.openAccessibilitySettings() }
-            }
-            if assistant.shouldOpenScreenRecordingSettings {
-                Button("打开屏幕录制设置") { assistant.openScreenRecordingSettings() }
-            }
-            Button((assistant.shouldOpenAccessibilitySettings || assistant.shouldOpenScreenRecordingSettings) ? "稍后" : "好", role: .cancel) {
-                assistant.shouldOpenAccessibilitySettings = false
-                assistant.shouldOpenScreenRecordingSettings = false
-            }
-        } message: { Text(assistant.error ?? "") }
+        #endif
     }
 
     private var searchBar: some View {
@@ -63,10 +84,7 @@ struct LauncherView: View {
                 }
             }
             .padding(.horizontal, 22).frame(height: 64)
-            // The glass material adapts to the app behind the launcher and can
-            // become almost white. Keep the search surface consistently dark.
-            .background(Color(red: 0.075, green: 0.075, blue: 0.09), in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
+            .modifier(LauncherSearchBarGlass())
     }
 
     @ViewBuilder
@@ -166,6 +184,28 @@ struct LauncherView: View {
 
 extension Collection { subscript(safe index: Index) -> Element? { indices.contains(index) ? self[index] : nil } }
 
+/// Native macOS 26+ Liquid Glass for the floating search capsule, with a
+/// translucent dark-glass fallback on macOS 15.x.
+private struct LauncherSearchBarGlass: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(.regular.tint(Color.black.opacity(0.18)).interactive(), in: .capsule)
+        } else {
+            content
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.22), lineWidth: 1))
+        }
+        #else
+        content
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.22), lineWidth: 1))
+        #endif
+    }
+}
+
 /// Older Xcode versions cannot resolve the Liquid Glass API, even behind an
 /// availability check. Keep the SDK-dependent code out of their compilation.
 private struct LauncherPanelMaterial: ViewModifier {
@@ -173,12 +213,17 @@ private struct LauncherPanelMaterial: ViewModifier {
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: .rect(cornerRadius: 24))
+            content
+                .glassEffect(.regular.tint(Color.black.opacity(0.20)), in: .rect(cornerRadius: 24))
         } else {
-            content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+            content
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+                .overlay(RoundedRectangle(cornerRadius: 24).stroke(.white.opacity(0.18), lineWidth: 1))
         }
         #else
-        content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+        content
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+            .overlay(RoundedRectangle(cornerRadius: 24).stroke(.white.opacity(0.18), lineWidth: 1))
         #endif
     }
 }

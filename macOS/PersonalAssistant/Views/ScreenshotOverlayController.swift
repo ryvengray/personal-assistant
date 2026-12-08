@@ -410,6 +410,8 @@ private struct ScreenshotOverlayView: View {
     @State private var dragMode: SelectionDragMode?
     @State private var liveAnnotation: ScreenshotAnnotation?
     @State private var livePenPoints: [CGPoint] = []
+    @State private var lastSelectionTapTime: Date?
+    @State private var lastSelectionTapPoint: CGPoint?
     @FocusState private var textInputFocused: Bool
 
     private let accentBlue = Color(red: 0.36, green: 0.76, blue: 1.0)
@@ -588,8 +590,28 @@ private struct ScreenshotOverlayView: View {
                     } else if let liveAnnotation {
                         model.addAnnotation(liveAnnotation)
                     }
-                case .moving, .resizing:
-                    break
+                case .moving(let initial, let startPoint):
+                    let dist = hypot(value.location.x - startPoint.x, value.location.y - startPoint.y)
+                    if dist < 4, initial.contains(value.location) {
+                        let now = Date()
+                        if let prevTime = lastSelectionTapTime,
+                           let prevPoint = lastSelectionTapPoint,
+                           now.timeIntervalSince(prevTime) <= 0.35,
+                           hypot(value.location.x - prevPoint.x, value.location.y - prevPoint.y) <= 16 {
+                            lastSelectionTapTime = nil
+                            lastSelectionTapPoint = nil
+                            model.copySelection()
+                        } else {
+                            lastSelectionTapTime = now
+                            lastSelectionTapPoint = value.location
+                        }
+                    } else {
+                        lastSelectionTapTime = nil
+                        lastSelectionTapPoint = nil
+                    }
+                case .resizing:
+                    lastSelectionTapTime = nil
+                    lastSelectionTapPoint = nil
                 }
             }
     }
@@ -942,13 +964,11 @@ private struct ScreenshotOverlayView: View {
                 Button {
                     model.pinSelection()
                 } label: {
-                    Label("悬浮", systemImage: "pin.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(accentMint)
-                        .padding(.horizontal, 9)
+                    Label("悬浮", systemImage: "pin")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(accentMint.opacity(0.16), in: Capsule())
-                        .overlay(Capsule().stroke(accentMint.opacity(0.38), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .help("悬浮到桌面置顶展示 (P)")
@@ -985,7 +1005,7 @@ private struct ScreenshotOverlayView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(.white.opacity(0.82))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
@@ -996,14 +1016,13 @@ private struct ScreenshotOverlayView: View {
                     model.copySelection()
                 } label: {
                     Label("复制", systemImage: "checkmark")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 11)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(accentBlue.opacity(0.85), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("复制到剪贴板并完成 (↵ / ⌘C)")
+                .help("复制到剪贴板并完成 (双击选区 / ↵ / ⌘C)")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

@@ -170,6 +170,7 @@ private final class PinnedScreenshotWindowController {
         panel.hasShadow = false
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
+        panel.ignoresMouseEvents = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isMovable = true
@@ -339,6 +340,16 @@ private struct PinnedScreenshotView: View {
                 .aspectRatio(contentMode: .fill)
                 .opacity(state.imageOpacity)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    // Native AppKit drag & double-click surface matched pixel-for-pixel to the image frame.
+                    PinnedDragSurface(
+                        onDoubleClick: onCopy,
+                        onDragStateChange: { dragging in
+                            isDragging = dragging
+                        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .stroke(
@@ -349,6 +360,7 @@ private struct PinnedScreenshotView: View {
                                     : Color.white.opacity(0.24)),
                             lineWidth: isDragging ? 2 : (isHovered ? 1.5 : 1)
                         )
+                        .allowsHitTesting(false)
                 )
                 .shadow(
                     color: .black.opacity(isDragging ? 0.58 : 0.45),
@@ -357,16 +369,6 @@ private struct PinnedScreenshotView: View {
                 )
                 .scaleEffect(isDragging ? 1.008 : 1.0)
                 .animation(.easeOut(duration: 0.12), value: isDragging)
-                .allowsHitTesting(false)
-
-            // Native AppKit drag & double-click surface underneath the hover HUD buttons.
-            PinnedDragSurface(
-                onDoubleClick: onCopy,
-                onDragStateChange: { dragging in
-                    isDragging = dragging
-                }
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             // Toast pill
             if let toast = state.toast {
@@ -541,12 +543,28 @@ private struct PinnedDragSurface: NSViewRepresentable {
     func updateNSView(_ nsView: DragNSView, context: Context) {
         nsView.onDoubleClick = onDoubleClick
         nsView.onDragStateChange = onDragStateChange
-        nsView.window?.invalidateCursorRects(for: nsView)
     }
 
     final class DragNSView: NSView {
         var onDoubleClick: (() -> Void)?
         var onDragStateChange: ((Bool) -> Void)?
+
+        private var dragStartMouseLocation: NSPoint?
+        private var dragStartWindowOrigin: NSPoint?
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            // Tiny non-zero alpha prevents macOS WindowServer from treating
+            // this transparent drag surface as click-through.
+            layer?.backgroundColor = NSColor(white: 0, alpha: 0.01).cgColor
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override var mouseDownCanMoveWindow: Bool { false }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
             true
@@ -562,11 +580,31 @@ private struct PinnedDragSurface: NSViewRepresentable {
                 onDoubleClick?()
                 return
             }
-            onDragStateChange?(true)
+            guard let window else { return }
+            dragStartMouseLocation = NSEvent.mouseLocation
+            dragStartWindowOrigin = window.frame.origin
             NSCursor.closedHand.push()
-            window?.performDrag(with: event)
-            NSCursor.pop()
-            onDragStateChange?(false)
+            onDragStateChange?(true)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window,
+                  let startMouse = dragStartMouseLocation,
+                  let startOrigin = dragStartWindowOrigin else { return }
+            let currentMouse = NSEvent.mouseLocation
+            let dx = currentMouse.x - startMouse.x
+            let dy = currentMouse.y - startMouse.y
+            window.setFrameOrigin(NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy))
+            NSCursor.closedHand.set()
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if dragStartMouseLocation != nil {
+                NSCursor.pop()
+                onDragStateChange?(false)
+            }
+            dragStartMouseLocation = nil
+            dragStartWindowOrigin = nil
         }
     }
 }

@@ -39,8 +39,13 @@ final class LauncherPanelController {
     private var wantsPresentation = false
     private var activationObserver: NSObjectProtocol?
     private var deactivationObserver: NSObjectProtocol?
+    private var moveObserver: NSObjectProtocol?
     private var isPreparingPresentation = false
     private var isPresentingAuxiliaryModal = false
+    private var isProgrammaticFrameChange = false
+    private var savedTopCenterAnchor: NSPoint?
+    private let savedAnchorXKey = "launcherSavedTopCenterX"
+    private let savedAnchorYKey = "launcherSavedTopCenterY"
     private var previousApplication: NSRunningApplication?
     private var previousWindow: AXUIElement?
     private var previousInput: AXUIElement?
@@ -225,6 +230,15 @@ final class LauncherPanelController {
             newPanel.backgroundColor = .clear
             newPanel.center()
             panel = newPanel
+            loadSavedAnchorIfNeeded()
+            moveObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didMoveNotification, object: newPanel, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.isProgrammaticFrameChange, self.wantsPresentation else { return }
+                    self.captureCurrentAnchor()
+                }
+            }
             activationObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didBecomeActiveNotification, object: NSApp, queue: .main
             ) { [weak self, weak store] _ in
@@ -335,6 +349,7 @@ final class LauncherPanelController {
     }
 
     func hide(animated: Bool = true) {
+        captureCurrentAnchor()
         wantsPresentation = false
         if !animated {
             presentationRevision += 1
@@ -365,6 +380,7 @@ final class LauncherPanelController {
         // Returning focus for a paste also sends didResignActive. A redundant
         // hide must not invalidate the revision captured by the pending paste.
         guard wantsPresentation || isHiding || panel?.isVisible == true else { return }
+        captureCurrentAnchor()
         presentationRevision += 1
         wantsPresentation = false
         isHiding = false
@@ -410,17 +426,26 @@ final class LauncherPanelController {
         }
         let targetSize = NSSize(width: targetWidth, height: targetHeight)
         guard panel.frame.size != targetSize else { return }
-        let top = panel.frame.maxY
-        let centerX = panel.frame.midX
-        let targetFrame = NSRect(x: centerX - targetSize.width / 2, y: top - targetSize.height, width: targetSize.width, height: targetSize.height)
+        let top = savedTopCenterAnchor?.y ?? panel.frame.maxY
+        let centerX = savedTopCenterAnchor?.x ?? panel.frame.midX
+        var targetFrame = NSRect(x: centerX - targetSize.width / 2, y: top - targetSize.height, width: targetSize.width, height: targetSize.height)
+        if let screen = screenContaining(point: NSPoint(x: centerX, y: top)) ?? activeScreen() {
+            targetFrame = clamped(frame: targetFrame, within: screen.visibleFrame)
+        }
+        isProgrammaticFrameChange = true
         if animate && panel.isVisible && !isHiding && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { context in
+            NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.18
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 panel.animator().setFrame(targetFrame, display: true)
-            }
+            }, completionHandler: { [weak self] in
+                Task { @MainActor in
+                    self?.isProgrammaticFrameChange = false
+                }
+            })
         } else {
             panel.setFrame(targetFrame, display: true)
+            isProgrammaticFrameChange = false
         }
     }
 
@@ -433,7 +458,62 @@ final class LauncherPanelController {
         return NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main
     }
 
+    private func screenContaining(point: NSPoint) -> NSScreen? {
+        NSScreen.screens.first(where: { $0.visibleFrame.insetBy(dx: -40, dy: -40).contains(point) })
+    }
+
+    private func loadSavedAnchorIfNeeded() {
+        guard savedTopCenterAnchor == nil else { return }
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: savedAnchorXKey) != nil,
+           defaults.object(forKey: savedAnchorYKey) != nil {
+            savedTopCenterAnchor = NSPoint(
+                x: defaults.double(forKey: savedAnchorXKey),
+                y: defaults.double(forKey: savedAnchorYKey)
+            )
+        }
+    }
+
+    private func captureCurrentAnchor() {
+        guard let panel, panel.isVisible else { return }
+        let anchor = NSPoint(x: panel.frame.midX, y: panel.frame.maxY)
+        savedTopCenterAnchor = anchor
+        UserDefaults.standard.set(Double(anchor.x), forKey: savedAnchorXKey)
+        UserDefaults.standard.set(Double(anchor.y), forKey: savedAnchorYKey)
+    }
+
+    private func clamped(frame: NSRect, within visible: NSRect) -> NSRect {
+        let margin: CGFloat = 8
+        let minX = visible.minX + margin
+        let maxX = max(minX, visible.maxX - frame.width - margin)
+        let minY = visible.minY + margin
+        let maxY = max(minY, visible.maxY - frame.height - margin)
+        return NSRect(
+            x: min(max(frame.origin.x, minX), maxX),
+            y: min(max(frame.origin.y, minY), maxY),
+            width: frame.width,
+            height: frame.height
+        )
+    }
+
     private func position(_ panel: NSPanel, on screen: NSScreen?) {
+        loadSavedAnchorIfNeeded()
+        isProgrammaticFrameChange = true
+        defer { isProgrammaticFrameChange = false }
+
+        if let anchor = savedTopCenterAnchor,
+           let targetScreen = screenContaining(point: anchor) {
+            let raw = NSRect(
+                x: anchor.x - panel.frame.width / 2,
+                y: anchor.y - panel.frame.height,
+                width: panel.frame.width,
+                height: panel.frame.height
+            )
+            let finalFrame = clamped(frame: raw, within: targetScreen.visibleFrame)
+            panel.setFrameOrigin(finalFrame.origin)
+            return
+        }
+
         guard let screen else { return }
         let visibleFrame = screen.visibleFrame
         let origin = NSPoint(

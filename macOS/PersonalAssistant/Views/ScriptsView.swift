@@ -178,7 +178,7 @@ struct ScriptsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 0.052, green: 0.058, blue: 0.076), in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.black.opacity(0.36), in: RoundedRectangle(cornerRadius: 16))
         .overlay(
             RoundedRectangle(cornerRadius: 16)
                 .stroke(consoleBorderColor, lineWidth: 1)
